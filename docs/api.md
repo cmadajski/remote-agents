@@ -19,3 +19,5 @@ All routes under `/api/v1`, including the WebSocket upgrade, require `Authorizat
 4. `state.changed` drives status. Append `message.delta` to a transient assistant buffer. `message.completed` **replaces** that partial with authoritative public text, never append both. `tool.started` / `tool.finished` carry only a name, correlation ID and outcome, not inputs or results. `error` has safe text. `run.settled` ends that run exactly once. An interrupted run requires manual inspection and a new launch.
 
 Limits: 64 KiB body, 1–8000 nonblank prompt characters, 240 requests/min shared across the one host, eight streams, one in-flight event per socket. No push, `/host`, approval, resume, Git or review routes yet.
+
+The [Phase 2 design](adr/0002-sandbox-recovery-and-git.md) describes future review and Git actions, **not** a change to v1. Preserve the current scratch contract. New actions will require server-enforced capabilities, explicit authorization, stale-revision checks and durable idempotency; never accept raw Git commands, filesystem paths or remote URLs from Android.

@@ -1,0 +1,65 @@
+# Relay — Phase 2 handoff
+
+**Prepared 2026-12-27 · Start here in a fresh session.** Phase 1 works on a disposable fixture. Phase 2 is design only. The next deliverable is a **rootless Podman feasibility test**, not access to the owner's projects.
+
+## Suggested first prompt
+
+> Read `PHASE-2-HANDOFF.md` and the referenced design and safety docs. Start Phase 2A only: inspect the Fedora/rootless Podman prerequisites and existing Relay boundaries, then build and test an opt-in, disposable sandbox proof where authorized. Preserve the working scratch path. Report actual checks, blockers, rollback and any permissions needed. Do not use the owner's project checkouts, real credentials, live inference, container networking or GitHub.
+
+## Context and decisions
+
+- Work in `~/Code/remote-agents` on Fedora, branch `main`. Phase 1 code through `a395ef7`; `c2b035a` recorded successful Pixel testing. Check `git status -sb` and `git log -5 --oneline` rather than assuming a clean checkout. Work is local; **no push authorized**. This repository uses Git SHA-256; don't hard-code 40-character object IDs.
+- Read [ADR 0002: sandbox, recovery and Git](docs/adr/0002-sandbox-recovery-and-git.md) for the latest operator decisions. It refines the original worktree and roadmap guidance. The owner manually creates and clones GitHub repos, then wants to register them locally, recover mistakes and **review, commit and push from Android**. Skip remote browsing and clone-on-demand. Automatic local checkpoints are recommended; automatic remote publication is not approved.
+- Read the original `Relay-Astra-Handoff.md` and inspect `ui/01-core-workflows.png` and `ui/02-review-history-host.png` before design changes. These are **untracked owner materials** in this checkout: preserve them, don't stage them. They won't travel with a Git clone. If missing, ask the owner for them. Check for new `AGENTS.md` instructions.
+- Read [README](README.md), [Pi decision](docs/adr/0001-agent-backend.md), [security](docs/security.md), [runbook](docs/runbook.md), [v1 API](docs/api.md) and [Android guide](android/README.md). Keep the native Compose UI and Pi RPC approach. Don't restart the Phase 0 evaluation.
+
+## What works and what doesn't
+
+| Area | Evidence and limits |
+| --- | --- |
+| Fedora supervisor | Node 24.18.x, TypeScript/Fastify, SQLite, bearer auth, idempotent launches, bounded queue, cancellation, ordered REST/WebSocket replay, interruption recovery. Pi 1.9.0 RPC reopens each agent's JSONL on follow-up. No automatic interrupted-command resume. |
+| Pixel 10 / GrapheneOS API 37 | Installed debug APK. The owner verified scripted Pi launch, tool output, background/reconnect, follow-ups, two simultaneous sessions and independent stops. Native settings, agent list, launch and detail screens only. |
+| Local inference | The owner confirmed Llama 3.1 and the Qwen pair configuration on the Pixel. Both Qwen 3.5 4B and 9B passed local tool and follow-up checks. Ollama 0.33.3 on loopback, thinking disabled, **one live worker**. Don't claim concurrent live inference or cloud-provider verification. |
+| Current boundary | Only `scratch`, a throwaway Git directory with a bundled README and `fixture_read`. An agent can describe code but **cannot edit or run it**. No Podman execution, project registry, durable recovery snapshots, diff review, commit or push API yet. Bubblewrap stage tests are not Podman validation. |
+
+**Temporary runtime, not an installation:** at handoff the last `relay-pi-smoke.service` Qwen test started 2026-12-27 14:49:12 EST and was due to expire at 16:19:12 EST. It uses a dynamic `relay` user. Stopping or expiry deletes `/run/relay-pi-smoke`, including all test workspaces and sessions. Never put real work there. `server/.relay/mock/` is separate private development state; don't read, rotate or commit credentials. `.relay/releases/` holds ignored stages, not live data.
+
+If runtime status matters, inspect `date`, `systemctl status relay-pi-smoke.service`, `tailscale serve status --json` (including `Foreground`) and `ss -ltn 'sport = :8080 or sport = :8787'`. Do not restart or replace anything by default. The operator prefers HTTP/WS **inside encrypted Tailscale**: personal debug APK pinned to one workstation IPv4, port 8787 and VPN-bound sockets; release builds require HTTPS. Keep bearer auth and Android Keystore. Existing grants were broad: only the temporary [Pixel gate](deploy/pixel_serve.py) with Serve PROXY v1 was tested, not direct forwarding, permanent access or Funnel. Use the runbook for separately approved tests. QR enrollment is planned, not implemented.
+
+## Phase 2A — first independently testable change
+
+1. Establish the regression baseline below. Inspect installed Podman (previously 6.2.1), rootless user/sub-ID mappings, SELinux, cgroups, available **local** images and storage. Check what inspection may initialize before doing it. No automatic pulls or global configuration changes. If there is no usable approved image, test the command builder with fixtures and report the blocked integration check.
+2. Design a small server-side sandbox runner separate from `workspace.ts` and `rpc.ts`. Use a fresh synthetic project and fake worker, fixed approved image identity and commands, no model or phone required. Exercise read-only first; allow writes only to a disposable test mount. Never run untrusted commands on the host, even on startup failure.
+3. Prove isolation with positive **and** negative tests: permitted read; read-only write rejected; controlled write/test succeeds only on the writable copy; no access to sibling/host sentinels, shared Git state, secrets, host sockets or network. Cover path traversal, symlink/hardlink escape, resource limits, cancellation, orphan cleanup and recreation over retained files. Keep SELinux enforcing. Never relabel the owner's checkout.
+4. Record exact commands, results, missing protections and cleanup. Do not expose a new execution profile to Android yet. Rollback must leave Phase 1 usable: remove only containers and disposable fixtures created by the test; no global prune/reset or deletion of user state.
+
+**Deployment question to resolve:** the smoke unit's `DynamicUser`, hidden home, `NoNewPrivileges`, device and cgroup restrictions are not a proven rootless Podman environment. Check persistent storage, UID/GID mappings, namespace helpers, runtime directories, SELinux labels and limits under the intended identity. A developer-user test is not proof for the service. Propose an isolated runner or dedicated account if needed; don't silently drop hardening or grant a runtime socket to Pi.
+
+## Then, in order
+
+- **2B — Local registration and workspaces.** Synthetic local Git repos first. Import an approved committed base without mounting or changing the desktop checkout. Separate files and branch per agent, one writer per workspace. Decide how an owner exports to service storage despite `ProtectHome`.
+- **2C — Recovery.** Establish durable state outside containers and smoke runtime. Implement baseline, periodic and final checkpoints, crash reconciliation and non-destructive restore. Prove a deleted disposable tree can be recovered, including eligible new files. Agree exclusions, retention and disk-pressure handling before valuable data.
+- **2D — Coding tools.** Route explicitly scoped Pi tools through the tested runner. Recreate a container on follow-up, reuse the session and workspace. Never enable Pi's unrestricted built-ins. Expose only verified profiles.
+- **2E — Android review.** Project/environment/profile selection, bounded diffs, tests and checkpoint status, editable commit message, explicit decisions and stale-review rejection. Preserve auth, idempotency and reconnect behavior.
+- **2F — Commit and push.** Trusted host-side Git only. The smoke and example units restrict IP access to loopback. Design a separate, scoped publishing path rather than opening egress for Pi or containers. Test with a local bare remote before any authorized GitHub trial. Verify retry after a failed push keeps the exact reviewed commit. No force pushes, default-branch pushes, silent deletion or automatic merges.
+
+Keep later work (History, Host metrics, notifications, input/approval UX, QR pairing and permanent deployment) separate from the first sandbox proof. Ship small usable changes with tests, docs, rollback and local commits.
+
+## Code map and regression checks
+
+- Server: `server/src/{config,api,supervisor,workspace,rpc}.ts`, `server/fixture-tool.mjs`, `server/src/{store.ts,001.sql}`. Current follow-up route hard-codes `scratch`; persist the authorized profile and workspace per agent before expanding it. Add versioned migrations, not just edits to the initial schema. Preserve the event allowlist and `agent_settled` semantics.
+- Android: `android/app/src/main/java/dev/relay/app/` — `Protocol.kt`, `RelayViewModel.kt` and `Forms.kt` assume scratch. `RelayApi.kt` handles transport; `Timeline.kt` handles replay. Update `shared/protocol/` and contract tests alongside any API change.
+- Deployment: `deploy/stage.sh`, `deploy/pi-smoke.sh`, `deploy/ollama.mts`, `deploy/pixel_serve.py`, `deploy/relay.service.example`. The example persistent service was **not** installed.
+
+From the repo root, with the existing local dependencies:
+
+```bash
+(cd server && npm run check && npm test)
+python3 -B -m unittest discover -s deploy
+# Optional: real CLI, dummy loopback model only, not the owner's provider account
+(cd server && RELAY_TEST_PI="$(command -v pi)" npm run test:pi)
+```
+
+At handoff the commands above passed type checking, 10 backend tests, 3 gate tests and the real-CLI/scripted-provider integration. The last full stage also passed a second integration against fake Ollama. `deploy/stage.sh` tests committed files, installs locked dependencies into a new stage and uses a private network namespace. **Don't run `server/test/ollama-local.ts` directly on the host**; its fake endpoint uses port 11434 inside that namespace. See the [Android guide](android/README.md) for Gradle checks; this workstation used `JAVA_HOME=$HOME/.local/lib/jvm/temurin-17` and `ANDROID_HOME=$HOME/Android/Sdk`.
+
+**Approval limits:** prior smoke-test consent is not standing permission. Ask before touching real repositories, reading live credentials, using inference or quota, downloading images/models, changing accounts/services/networking, installing on the phone or publishing anything. Never change the existing Pi installation, disable SELinux, put secrets in logs/URLs/arguments/chat, or push this repository without explicit authorization.

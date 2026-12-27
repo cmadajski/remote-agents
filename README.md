@@ -2,6 +2,8 @@
 
 Private, single-user Android client and Fedora supervisor for Pi agents. **Scratch milestone, not for real repositories.** Agents live on the host; closing the phone doesn't cancel them. The daemon defaults to a deterministic mock and only listens on `127.0.0.1:8080`.
 
+**Starting Phase 2?** Read the [session handoff](PHASE-2-HANDOFF.md) and [workspace, recovery and Git design](docs/adr/0002-sandbox-recovery-and-git.md). Start with a disposable rootless Podman test. The planned workflow is to register an existing desktop clone, protect isolated agent edits with local checkpoints, then review, commit and explicitly push a separate branch to GitHub from the Pixel. No repository browser or clone-on-demand.
+
 ## Local quickstart
 
 Linux, Node **24.18+ (24.x)** and `/usr/bin/git`. No Android tooling, provider credentials, Pi installation or Tailscale required for the default tests.

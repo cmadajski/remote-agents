@@ -49,6 +49,10 @@ This APK contains the workstation's tailnet IPv4, **not a token**. Don't distrib
 
 The saved origin and token are one AES-256-GCM record in app-private no-backup storage, encrypted with an Android Keystore key. The app disables redirects, backups and screen capture. REST and WebSocket upgrades use `Authorization: Bearer …` headers only and no request logging. TLS validation is unchanged for HTTPS; HTTP in the opt-in debug build relies on Tailscale for encryption. Don't place secrets in prompts, Gradle properties, URLs or source files.
 
+## Planned Phase 2 workflow
+
+Not in this APK. The phone will select a host-registered project, environment and enforced profile, not supply a path, clone URL or SSH credential. Review will show the destination branch, files, diffs, test results and recovery status. **Commit Only**, **Commit & Push** and **Keep Working** are distinct decisions; a local commit must not be shown as pushed. See [ADR 0002](../docs/adr/0002-sandbox-recovery-and-git.md) and the [Phase 2 handoff](../PHASE-2-HANDOFF.md).
+
 ## Planned QR code pairing
 
 **Not implemented yet.** The goal is to pair once without typing a long token, then reconnect silently using Android Keystore.
