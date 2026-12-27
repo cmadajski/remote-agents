@@ -3,9 +3,19 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { config, digest } from '../src/config.ts';
+import { allowedModelId, config, digest, isTaggedOllamaModel } from '../src/config.ts';
 import { startFixture } from '../src/pi-fixture.ts';
 import { temporary, token } from './helpers.ts';
+
+test('exact Ollama tags do not permit thinking suffixes, other providers or model lists', () => {
+  assert.ok(allowedModelId('example/chat-v1'));
+  assert.ok(allowedModelId('ollama/llama3.1:latest'));
+  assert.ok(isTaggedOllamaModel('ollama/test:8b-instruct-q4_0'));
+  assert.equal(isTaggedOllamaModel('ollama/untagged'), false);
+  for (const id of ['ollama/model:high', 'ollama/model:latest:low', 'ollama/model:cloud', 'ollama/m:8b-cloud',
+    'ollama/*:latest', 'ollama/../x:tag', 'ollama/m:tag,ollama/n:tag', 'other/model:latest', 'mock/model',
+    'relay-fixture/stations', 'ollama/!cmd:tag']) assert.equal(allowedModelId(id), false, id);
+});
 
 test('scripted and live Pi both require the dedicated account', t => {
   if (userInfo().username === 'relay' && process.getuid!() !== 0) return t.skip('already the service account');

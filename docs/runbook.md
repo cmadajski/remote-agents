@@ -1,6 +1,6 @@
 # Operator runbook
 
-Development needs only the [local quickstart](../README.md). Staging is unprivileged. **Systemd startup, tailnet exposure and live inference each require explicit operator approval.** Neither the transient unit nor the persistent install has been run on this workstation. The daemon does not install anything or configure Tailscale.
+Development needs only the [local quickstart](../README.md). Staging is unprivileged. **Systemd startup, tailnet exposure and live inference each require explicit operator approval.** The transient scripted unit was tested on Fedora with the Pixel. Live model inference and the persistent installation remain separate checks. The daemon does not install anything or configure Tailscale.
 
 ## Local exercise
 
@@ -64,7 +64,7 @@ Fedora x86-64, `/usr/bin/git`, Node 24.18+ (24.x), npm 12, Python 3.11+, systemd
 stage=$(deploy/stage.sh) && printf 'Tested stage: %s\n' "$stage"
 ```
 
-[Staging](../deploy/stage.sh) archives only committed `server`, `shared` and `deploy` files and installs locked production dependencies with npm lifecycle scripts disabled. Node 24.18.0 and Pi 1.9.0 come from public packages, not personal installations. The runtime pins protobufjs per Pi and overrides minimatch and semver to patched versions; npm audit doesn't inspect code bundled inside the CLI. Review again before deployment. After npm installation, the static unit check, gate tests and real-CLI test run inside an isolated namespace with loopback only, no home or host credentials and read-only release files. This tests neither systemd startup nor a live model. The resulting directory under ignored `.relay/releases/` is ~362 MiB. Don't modify it while in use. Remove only that specific stage when no longer used.
+[Staging](../deploy/stage.sh) archives only committed `server`, `shared` and `deploy` files and installs locked production dependencies with npm lifecycle scripts disabled. Node 24.18.0 and Pi 1.9.0 come from public packages, not personal installations. The runtime pins protobufjs per Pi and overrides minimatch and semver to patched versions; npm audit doesn't inspect code bundled inside the CLI. Review again before deployment. After npm installation, the static unit check, gate tests and real-CLI tests (including fake Ollama on the namespace's private port 11434) run inside an isolated namespace with loopback only, no home or host credentials and read-only release files. This tests neither systemd startup nor a live model. The resulting directory under ignored `.relay/releases/` is ~362 MiB. Don't modify it while in use. Remove only that specific stage when no longer used.
 
 ## Temporary Pixel test with the real Pi CLI
 
@@ -83,6 +83,23 @@ pid=$(systemctl show -p MainPID --value relay-pi-smoke.service)
 
 3. **With separate forwarding approval**, use the verified phone IP and this `pid` in step 3 of [temporary HTTP](#temporary-http-over-tailscale). Reopen Relay on the Pixel. The mock list will be replaced by a new empty history. Confirm **Pi • scripted test only** (`relay-fixture/stations`) on New agent. A general Pi cost warning can still appear. Launch `Read the stations`, background Relay and return: look for `fixture_read`, one scripted answer ending in Summit and success. A follow-up should show turn 2, a second agent turn 1. Start `/wait A` and `/wait B`, then stop them independently. No prompt is sent to a live model.
 4. Roll back: exit the gate first and verify TCP 8787 is gone, then `sudo systemctl stop relay-pi-smoke.service` if still running. Check port 8080 and `getent passwd relay` again. Stopping or expiry discards **all** transient history and workspaces. Restart the prior manual mock and its approved gate to recover the earlier list. Nothing updates the existing mock verifier, the installed app or your Pi configuration.
+
+## Local Ollama inference
+
+**Separate opt-in for a real model.** Start only after approving the local model and workstation load. This uses the same 90-minute transient unit, private mock verifier and scratch-only tool as the scripted test. No model downloads, provider sign-in, persistent setup or change to Ollama. The server and model must already be installed and trusted. Ollama consumes resources **outside** the Relay cgroup. Check available RAM/GPU capacity and that port 11434 belongs to the intended local service. Never point this test at a remote or shared proxy.
+
+1. Use a new stage containing `deploy/ollama.mts`. Pick one exact installed, non-thinking, tool-capable local `model:tag`. Preview with `deploy/pi-smoke.sh "$stage" --preview --ollama llama3.1:latest`. Omitting `--ollama` still selects the scripted model. Finish outstanding work, stop the prior gate and stop the prior transient unit; switching discards its temporary sessions.
+2. With explicit approval, run this example from the repo root. The launcher checks `/api/tags` and `/api/show` at `127.0.0.1:11434` before allowing launches. Missing, remote-marked, thinking-capable or tool-less models fail closed. No prompt is generated at startup.
+
+```bash
+deploy/pi-smoke.sh "$stage" --start --ollama llama3.1:latest
+systemctl status relay-pi-smoke.service
+sudo journalctl -u relay-pi-smoke.service -n 15  # local Ollama metadata verified, then pi
+pid=$(systemctl show -p MainPID --value relay-pi-smoke.service)
+```
+
+3. With forwarding approval, start [the same phone gate](#temporary-http-over-tailscale) against the **new** PID. On New agent check the only model is `ollama/llama3.1:latest`. Launch `Use fixture_read exactly once. Which station follows River? Answer with just the name.` Verify the tool succeeds and the model answers `Summit`. Do not count the answer alone as a successful tool call. Follow up with `Which station came first?` Expect `Orchard`. `/wait` is not a live-model command. A second launch queues behind the first.
+4. Stop the gate first, then `sudo systemctl stop relay-pi-smoke.service` and verify as for the scripted test. This does not unload Ollama models or stop the operator's Ollama service. For rollback start the scripted variant without `--ollama` and reconnect only with operator approval.
 
 ## Optional dedicated service — operator only
 
@@ -136,7 +153,7 @@ RELAY_MODELS=provider/exact-model-id,provider/another-id
 RELAY_CONCURRENCY=2
 ```
 
-Use actual exact IDs, comma-separated, no spaces, no wildcard or thinking suffix. Choose concurrency 1 or 2. `sudo systemctl start relay.service`; verify health and models. A live launch may incur charges. A suitable approved test prompt: “Use fixture_read. Which station comes after River?” Verify tool activity and session isolation. Do not use private data. Revert the adapter to `mock` and restart to stop using Pi.
+Use actual exact IDs, comma-separated, no spaces, no wildcard or thinking suffix. A single tag separator is supported for `ollama/name:tag`. Choose concurrency 1 or 2. `sudo systemctl start relay.service`; verify health and models. A live launch may incur charges. A suitable approved test prompt: “Use fixture_read. Which station comes after River?” Verify tool activity and session isolation. Do not use private data. Revert the adapter to `mock` and restart to stop using Pi.
 
 ## Token recovery over SSH
 

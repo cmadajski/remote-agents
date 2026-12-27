@@ -3,8 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 action=${2:---preview}
-if [[ $EUID == 0 || $# -lt 1 || $# -gt 2 || ($action != --preview && $action != --start) ]]; then
-  echo 'Usage (as operator): deploy/pi-smoke.sh STAGE [--preview|--start]' >&2
+if [[ $EUID == 0 || $# -lt 1 || ($# -gt 2 && ($# != 4 || ${3:-} != --ollama)) ||
+      ($action != --preview && $action != --start) ]]; then
+  echo 'Usage (as operator): deploy/pi-smoke.sh STAGE [--preview|--start] [--ollama MODEL:TAG]' >&2
   exit 1
 fi
 stage=$(realpath -e -- "$1")
@@ -15,6 +16,14 @@ if [[ ${stage%/*} != "$PWD/.relay/releases" || ! -x $stage/runtime/node_modules/
       $(stat -c '%u:%a:%s:%h' "$verifier") != "$EUID:600:32:1" ]]; then
   echo 'Need a tested release under .relay/releases and a private mock verifier.' >&2
   exit 1
+fi
+mode=(-E RELAY_ADAPTER=pi-fixture)
+if [[ $# == 4 ]]; then
+  if [[ ! -f $stage/deploy/ollama.mts || ! $4 =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$ ]]; then
+    echo 'Use a current release and a single exact local Ollama model:tag.' >&2
+    exit 1
+  fi
+  mode=(-E RELAY_ADAPTER=pi -E "RELAY_MODELS=ollama/$4" -E RELAY_CONCURRENCY=1)
 fi
 # Fedora denies init_t reads of user_home_t. Give systemd a short-lived, private
 # copy in the operator's runtime directory, never the bearer token or mock DB.
@@ -43,11 +52,13 @@ run=(/usr/bin/systemd-run --unit=relay-pi-smoke --collect --service-type=exec --
   -p NoNewPrivileges=yes -p CapabilityBoundingSet= -p ProtectControlGroups=yes -p ProtectKernelTunables=yes
   -p 'RestrictAddressFamilies=AF_INET AF_UNIX' -p IPAddressDeny=any -p IPAddressAllow=localhost
   -p MemoryMax=2G -p CPUQuota=200% -p TasksMax=128 -p LimitCORE=0
-  -E HOME=/run/relay-pi-smoke -E RELAY_STATE_DIR=/run/relay-pi-smoke -E RELAY_ADAPTER=pi-fixture
+  -E HOME=/run/relay-pi-smoke -E RELAY_STATE_DIR=/run/relay-pi-smoke "${mode[@]}"
   -E RELAY_PI=/opt/relay/current/runtime/node_modules/.bin/pi
   --working-directory=/opt/relay/current/server /usr/bin/bash -euc '
     /usr/bin/install -m 0600 "$CREDENTIALS_DIRECTORY/verifier" "$RELAY_STATE_DIR/token.sha256"
-    exec /opt/relay/current/runtime/node_modules/.bin/node src/main.ts')
+    node=/opt/relay/current/runtime/node_modules/.bin/node
+    if [[ $RELAY_ADAPTER == pi ]]; then "$node" ../deploy/ollama.mts; fi
+    exec "$node" src/main.ts')
 if [[ $action != --start ]]; then
   printf 'Preview only: sudo'; printf ' %q' "${run[@]}"; printf '\n'
   exit 0

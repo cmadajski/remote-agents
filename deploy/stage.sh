@@ -34,7 +34,7 @@ bwrap --unshare-all --unshare-user --unshare-net --disable-userns --die-with-par
     test ! -e /home
     systemd-analyze verify --man=no --generators=no ../relay.service
     python3 -B -m unittest discover -s ../deploy
-    node --test test/pi-local.ts
+    node --test test/pi-local.ts test/ollama-local.ts
   ' >&2
 trap - EXIT
 printf '%s\n' "$stage"

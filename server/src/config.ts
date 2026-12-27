@@ -43,6 +43,17 @@ export function checkPiVersion(executable: string, root: string) {
   if (version.trim() !== '1.9.0') throw new Error('Only Pi 1.9.0 has been validated.');
 }
 
+// Only Ollama uses a single explicit tag separator here. Never interpret Pi thinking suffixes as tags.
+export function isTaggedOllamaModel(id: string) {
+  return /^ollama\/[a-zA-Z0-9][\w.-]{0,63}:[a-zA-Z0-9][\w.-]{0,63}$/.test(id) &&
+    !/:(?:off|minimal|low|medium|high|xhigh|max)$/i.test(id) && !/cloud/i.test(id);
+}
+
+export function allowedModelId(id: string) {
+  return isTaggedOllamaModel(id) || (/^[a-zA-Z0-9][\w.-]{0,63}\/[a-zA-Z0-9][\w./-]{0,127}$/.test(id) &&
+    !id.startsWith('mock/') && !id.startsWith('relay-fixture/'));
+}
+
 export function config(): Config {
   const root = stateDir();
   const verifier = readFileSync(join(root, 'token.sha256'));
@@ -65,8 +76,7 @@ export function config(): Config {
       backend: { adapter: 'pi', executable, fixture: startFixture } };
   }
   const models = (process.env.RELAY_MODELS ?? '').split(',');
-  if (models.some(id => !/^[a-zA-Z0-9][\w.-]{0,63}\/[a-zA-Z0-9][\w./-]{0,127}$/.test(id) ||
-    id.startsWith('mock/') || id.startsWith('relay-fixture/'))) {
+  if (models.some(id => !allowedModelId(id))) {
     throw new Error('Set RELAY_PI and an exact provider/model allowlist.');
   }
   checkPiVersion(executable, root);
