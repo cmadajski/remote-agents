@@ -1,0 +1,191 @@
+openapi: 3.1.0
+info: {title: Relay scratch API, version: 1.0.0}
+servers: [{url: /api/v1}]
+security: [{bearer: []}]
+paths:
+  /health:
+    get:
+      summary: API readiness (not provider availability)
+      responses:
+        '200':
+          description: Relay version and configured adapter
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version, adapter, capabilities]
+                properties:
+                  version: {const: 1}
+                  adapter: {enum: [mock, pi]}
+                  capabilities: {type: array, items: {type: string}}
+        default: {$ref: '#/components/responses/Problem'}
+  /projects:
+    get:
+      summary: Registered disposable projects
+      responses:
+        '200':
+          description: Project registry
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [projects]
+                properties:
+                  projects:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, executionProfileIds]
+                      properties:
+                        id: {type: string}
+                        name: {type: string}
+                        executionProfileIds: {type: array, items: {const: scratch}}
+        default: {$ref: '#/components/responses/Problem'}
+  /models:
+    get:
+      summary: Operator allowlist, not a quota or readiness check
+      responses:
+        '200':
+          description: Model choices
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [models]
+                properties:
+                  models:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name]
+                      properties: {id: {type: string}, name: {type: string}}
+        default: {$ref: '#/components/responses/Problem'}
+  /agents:
+    get:
+      summary: Most recently created first
+      parameters:
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 50, default: 50}}
+        - {in: query, name: offset, schema: {type: integer, minimum: 0, maximum: 999999999, default: 0}}
+      responses:
+        '200':
+          description: Agent page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [agents]
+                properties: {agents: {type: array, items: {$ref: '#/components/schemas/Agent'}}}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      summary: Enqueue a scratch agent
+      parameters: [{$ref: '#/components/parameters/Key'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [projectId, executionProfileId, modelId, prompt]
+              properties:
+                projectId: {const: scratch}
+                executionProfileId: {const: scratch}
+                modelId: {type: string, minLength: 1, maxLength: 256}
+                prompt: {$ref: '#/components/schemas/Prompt'}
+      responses:
+        '202': {$ref: '#/components/responses/Snapshot'}
+        default: {$ref: '#/components/responses/Problem'}
+  /agents/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      summary: Agent snapshot including event high-water mark
+      responses:
+        '200': {$ref: '#/components/responses/Snapshot'}
+        default: {$ref: '#/components/responses/Problem'}
+  /agents/{id}/messages:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      summary: Start another run after success, cancellation or failure
+      parameters: [{$ref: '#/components/parameters/Key'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [prompt]
+              additionalProperties: false
+              properties: {prompt: {$ref: '#/components/schemas/Prompt'}}
+      responses:
+        '202': {$ref: '#/components/responses/Snapshot'}
+        default: {$ref: '#/components/responses/Problem'}
+  /agents/{id}/cancel:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      summary: Request cancellation, not rollback
+      parameters:
+        - {in: header, name: X-Relay-Run-Id, description: Reject stale confirmations with 409, schema: {type: string}}
+      responses:
+        '200': {$ref: '#/components/responses/Snapshot'}
+        default: {$ref: '#/components/responses/Problem'}
+  /agents/{id}/events:
+    parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/After'}]
+    get:
+      summary: Up to 50 events in ascending sequence
+      responses:
+        '200':
+          description: Repeat with last received sequence until caught up
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [events, latestSeq]
+                properties:
+                  latestSeq: {type: integer}
+                  events: {type: array, items: {$ref: './event.schema.json'}}
+        default: {$ref: '#/components/responses/Problem'}
+  /events:
+    get:
+      summary: WebSocket upgrade for one agent, backfill then live, one event.schema.json per frame
+      parameters:
+        - {in: query, name: agentId, required: true, schema: {type: string}}
+        - {$ref: '#/components/parameters/After'}
+      responses:
+        '101': {description: Read-only stream}
+        default: {$ref: '#/components/responses/Problem'}
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer}
+  parameters:
+    Id: {in: path, name: id, required: true, schema: {type: string}}
+    Key: {in: header, name: Idempotency-Key, required: true, schema: {type: string, format: uuid}}
+    After: {in: query, name: after, schema: {type: integer, minimum: 0, maximum: 999999999, default: 0}}
+  schemas:
+    Prompt: {type: string, minLength: 1, maxLength: 8000, pattern: '\S'}
+    Agent:
+      type: object
+      required: [id, projectId, modelId, title, state, runId, latestSeq, createdAt, updatedAt]
+      properties:
+        id: {type: string}
+        projectId: {type: string}
+        modelId: {type: string}
+        title: {type: string}
+        state: {enum: [queued, starting, running, cancel_requested, succeeded, failed, cancelled, interrupted]}
+        runId: {type: string}
+        latestSeq: {type: integer, minimum: 0}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+  responses:
+    Snapshot:
+      description: Agent state
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Agent'}
+    Problem:
+      description: '400 invalid, 401 unauthorized, 403 not allowed, 404 not found, 409 conflict, 413 size, 415 content type, 429 rate, 500 internal, 503 busy'
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code, message]
+            properties: {code: {type: string}, message: {type: string}}

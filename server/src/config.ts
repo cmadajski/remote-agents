@@ -1,0 +1,62 @@
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { userInfo } from 'node:os';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+
+export const project = { id: 'scratch', name: 'Relay scratch (disposable)', executionProfileIds: ['scratch'] };
+export type Backend = { adapter: 'mock' } | { adapter: 'pi'; executable: string };
+export interface Config {
+  backend: Backend;
+  root: string;
+  models: string[];
+  concurrency: number;
+  verifier: Buffer;
+}
+
+export function privateDir(path: string) {
+  mkdirSync(path, { recursive: true, mode: 0o700 });
+  const info = statSync(path);
+  if (!info.isDirectory() || realpathSync(path) !== path || info.uid !== process.getuid!() || (info.mode & 0o077)) {
+    throw new Error('Expected a private, owned, non-symlink directory (0700).');
+  }
+  return path;
+}
+export function stateDir() {
+  return privateDir(resolve(process.env.RELAY_STATE_DIR ?? '.relay'));
+}
+export function digest(value: string) {
+  return createHash('sha256').update(value).digest();
+}
+
+export function workerEnv(root: string) {
+  return { HOME: root, PATH: `${dirname(process.execPath)}:/usr/bin`, PI_OFFLINE: '1' };
+}
+
+export function checkPiVersion(executable: string, root: string) {
+  const version = execFileSync(executable, ['--version'], {
+    cwd: root, env: workerEnv(root), timeout: 10000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  if (version.trim() !== '1.9.0') throw new Error('Only Pi 1.9.0 has been validated.');
+}
+
+export function config(): Config {
+  const root = stateDir();
+  const verifier = readFileSync(join(root, 'token.sha256'));
+  if (verifier.length !== 32) throw new Error('Invalid token verifier.');
+  const concurrency = Number(process.env.RELAY_CONCURRENCY ?? 2);
+  if (![1, 2].includes(concurrency)) throw new Error('Expected concurrency 1 or 2.');
+  const mode = process.env.RELAY_ADAPTER ?? 'mock';
+  if (mode === 'mock') return { root, verifier, concurrency, backend: { adapter: 'mock' }, models: ['mock/fixture'] };
+  if (mode !== 'pi' || userInfo().username !== 'relay' || process.getuid!() === 0) {
+    throw new Error('Pi mode requires the dedicated non-root relay account.');
+  }
+  const executable = process.env.RELAY_PI ?? '';
+  const models = (process.env.RELAY_MODELS ?? '').split(',');
+  if (!isAbsolute(executable) || !statSync(executable).isFile() || models.some(id =>
+    !/^[a-zA-Z0-9][\w.-]{0,63}\/[a-zA-Z0-9][\w./-]{0,127}$/.test(id) || id.startsWith('mock/'))) {
+    throw new Error('Set RELAY_PI and an exact provider/model allowlist.');
+  }
+  checkPiVersion(executable, root);
+  return { root, verifier, concurrency, backend: { adapter: 'pi', executable }, models };
+}

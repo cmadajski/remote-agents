@@ -1,0 +1,118 @@
+import { timingSafeEqual } from 'node:crypto';
+import Fastify, { type FastifyRequest } from 'fastify';
+import websocket from '@fastify/websocket';
+import rateLimit from '@fastify/rate-limit';
+import { type Config, digest, project } from './config.ts';
+import { ApiError, uuid, type Launch } from './domain.ts';
+import { rpcWorker } from './rpc.ts';
+import { Store } from './store.ts';
+import { subscribe } from './stream.ts';
+import { Supervisor } from './supervisor.ts';
+
+const base = '/api/v1';
+const agentPath = base + '/agents/:id';
+type Params = { id: string };
+type Cursor = { after?: string };
+type Subscription = { Querystring: Cursor & { agentId: string } };
+const prompt = { type: 'string', minLength: 1, maxLength: 8000, pattern: '\\S' };
+const field = { type: 'string', minLength: 1, maxLength: 256 };
+const object = (properties: Record<string, unknown>, required = Object.keys(properties)) =>
+  ({ type: 'object', properties, required, additionalProperties: false });
+const number = { type: 'string', pattern: '^(0|[1-9][0-9]{0,8})$' };
+const params = object({ id: field });
+function key(req: FastifyRequest) {
+  const value = req.headers['idempotency-key'];
+  if (typeof value !== 'string' || !uuid.test(value)) throw new ApiError(400, 'invalid_key', 'UUID key required.');
+  return value.toLowerCase();
+}
+
+export async function createServer(config: Config, worker = rpcWorker(config)) {
+  const app = Fastify({
+    bodyLimit: 64 * 1024, requestTimeout: 15_000, connectionTimeout: 30_000,
+    ajv: { customOptions: { coerceTypes: false, removeAdditional: false } },
+  });
+  const store = new Store(config.root);
+  const supervisor = new Supervisor(store, config, worker);
+  await app.register(websocket, { options: { maxPayload: 1024, perMessageDeflate: false } });
+  await app.register(rateLimit, { global: false });
+  // Single owner behind a loopback proxy. Never take a rate-limit identity from forwarded headers.
+  app.addHook('onRequest', app.rateLimit({ max: 240, timeWindow: '1 minute', keyGenerator: () => 'relay' }));
+  app.addHook('onClose', async () => {
+    await supervisor.shutdown();
+    store.close();
+  });
+  app.addHook('onRequest', async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const auth = req.headers.authorization ?? '';
+    if (!auth.startsWith('Bearer ') || !timingSafeEqual(config.verifier, digest(auth.slice(7)))) {
+      console.warn('Relay: authentication rejected');
+      throw new ApiError(401, 'unauthorized', 'Invalid or missing credential.');
+    }
+    if (req.ws && req.routeOptions.url !== base + '/events') throw new ApiError(400, 'invalid', 'Invalid upgrade.');
+  });
+  app.setNotFoundHandler(() => { throw new ApiError(404, 'not_found', 'Route not found.'); });
+  app.setErrorHandler((error, _req, reply) => {
+    if (error instanceof ApiError) return reply.code(error.status).send({ code: error.code, message: error.message });
+    const status = (error as { statusCode?: number }).statusCode;
+    if (status === 429) return reply.code(429).send({ code: 'limited', message: 'Try again later.' });
+    if (status && status >= 400 && status < 500) {
+      return reply.code(status).send({ code: 'invalid', message: 'Invalid request.' });
+    }
+    console.error('Relay: internal request failure');
+    return reply.code(500).send({ code: 'internal', message: 'Host error.' });
+  });
+
+  app.get(base + '/health', async () => ({
+    version: 1, adapter: config.backend.adapter, capabilities: ['scratch', 'replay', 'follow_up', 'cancel'],
+  }));
+  app.get(base + '/projects', async () => ({ projects: [project] }));
+  app.get(base + '/models', async () => ({
+    models: config.models.map(id => ({ id, name: config.backend.adapter === 'mock' ? 'Mock • test only' : id })),
+  }));
+  app.get<{ Querystring: { limit?: string; offset?: string } }>(base + '/agents', {
+    schema: { querystring: object({ limit: { type: 'string', pattern: '^([1-9]|[1-4][0-9]|50)$' }, offset: number }, []) },
+  }, async req => ({ agents: store.list(Number(req.query.limit ?? 50), Number(req.query.offset ?? 0)) }));
+  app.post<{ Body: Launch }>(base + '/agents', {
+    schema: { body: object({ projectId: field, modelId: field, executionProfileId: field, prompt }) },
+  }, async (req, reply) => reply.code(202).send(supervisor.submit(key(req), req.body)));
+  app.get<{ Params: Params }>(agentPath, { schema: { params } }, async req => store.agent(req.params.id));
+  app.post<{ Params: Params; Body: { prompt: string } }>(agentPath + '/messages', {
+    schema: { params, body: object({ prompt }) },
+  }, async (req, reply) => {
+    const agent = store.agent(req.params.id);
+    return reply.code(202).send(supervisor.submit(key(req), {
+      projectId: agent.projectId, modelId: agent.modelId, executionProfileId: 'scratch', prompt: req.body.prompt,
+    }, agent));
+  });
+  app.post<{ Params: Params }>(agentPath + '/cancel', { schema: { params } }, async req => {
+    if (req.body !== undefined) throw new ApiError(400, 'invalid', 'Unexpected request body.');
+    const confirmed = req.headers['x-relay-run-id'];
+    if (confirmed !== undefined && confirmed !== store.agent(req.params.id).runId) {
+      throw new ApiError(409, 'stale_run', 'Run has changed. Refresh before stopping.');
+    }
+    return supervisor.cancel(req.params.id);
+  });
+
+  function cursor(id: string, query: Cursor) {
+    const after = Number(query.after ?? 0);
+    const { latestSeq } = store.agent(id);
+    if (after > latestSeq) throw new ApiError(409, 'reset', 'Cursor ahead of host. Reload from zero.');
+    return { latestSeq, after };
+  }
+  app.get<{ Params: Params; Querystring: Cursor }>(agentPath + '/events', {
+    schema: { params, querystring: object({ after: number }, []) },
+  }, async req => {
+    const { latestSeq, after } = cursor(req.params.id, req.query);
+    return { latestSeq, events: store.events(req.params.id, after) };
+  });
+  app.get<Subscription>(base + '/events', {
+    websocket: true,
+    schema: { querystring: object({ agentId: field, after: number }, ['agentId']) },
+    preValidation: async req => {
+      if (!req.ws) throw new ApiError(400, 'invalid', 'Expected WebSocket upgrade.');
+      if (app.websocketServer.clients.size >= 8) throw new ApiError(429, 'limited', 'Too many streams.');
+    },
+    preHandler: async req => { cursor(req.query.agentId, req.query); },
+  }, (socket, req) => subscribe(socket, store, req.query.agentId, Number(req.query.after ?? 0)));
+  return app;
+}

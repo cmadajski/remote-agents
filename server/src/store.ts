@@ -1,0 +1,123 @@
+import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { ApiError, type Agent, type Entry, type Launch, type Outcome, type RelayEvent, type State } from './domain.ts';
+
+const snapshot = 'SELECT a.*, r.state FROM agents a JOIN runs r ON a.runId = r.id';
+const now = () => new Date().toISOString();
+
+export class Store {
+  private db: DatabaseSync;
+  readonly changes = new EventEmitter();
+
+  constructor(root: string) {
+    const db = this.db = new DatabaseSync(join(root, 'relay.sqlite'));
+    try {
+      // Single supervisor only: acquire the database before reconciling previous runs.
+      db.exec('PRAGMA locking_mode=EXCLUSIVE; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; BEGIN EXCLUSIVE; COMMIT');
+      const version = db.prepare('PRAGMA user_version').get()!.user_version;
+      if (version === 0) db.exec(readFileSync(new URL('001.sql', import.meta.url), 'utf8'));
+      else if (version !== 1) throw new Error('Unsupported database version.');
+      const lost = db.prepare('SELECT agentId FROM runs WHERE endedAt IS NULL').all();
+      for (const { agentId } of lost) this.settle(String(agentId), {
+        state: 'interrupted', message: 'Host restarted. Check prior work before starting another task.',
+      });
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+  }
+
+  close() { this.db.close(); }
+
+  agent(id: string): Agent {
+    const row = this.db.prepare(`${snapshot} WHERE a.id = ?`).get(id);
+    if (!row) throw new ApiError(404, 'not_found', 'Agent not found.');
+    return row as unknown as Agent;
+  }
+
+  hasSucceeded(id: string) {
+    return !!this.db.prepare("SELECT 1 FROM runs WHERE agentId=? AND state='succeeded' LIMIT 1").get(id);
+  }
+
+  list(limit: number, offset: number) {
+    return this.db.prepare(`${snapshot} ORDER BY a.createdAt DESC, a.rowid DESC LIMIT ? OFFSET ?`).all(limit, offset);
+  }
+
+  events(id: string, after: number, limit = 50): RelayEvent[] {
+    const rows = this.db.prepare('SELECT * FROM events WHERE agentId = ? AND seq > ? ORDER BY seq LIMIT ?')
+      .all(id, after, limit);
+    return rows.map(row => ({ schemaVersion: 1, ...row, payload: JSON.parse(String(row.payload)) } as RelayEvent));
+  }
+
+  private transaction(id: string, mutate: () => void) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      mutate();
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    // Wake readers only after the complete state transition is visible.
+    this.changes.emit(id);
+  }
+
+  private append(id: string, event: Entry) {
+    this.db.prepare('UPDATE agents SET latestSeq=latestSeq+1, updatedAt=? WHERE id=?').run(now(), id);
+    this.db.prepare(`INSERT INTO events SELECT id, latestSeq, runId, updatedAt, ?, ? FROM agents WHERE id=?`)
+      .run(event.type, JSON.stringify(event.payload), id);
+  }
+
+  repeat(key: string, request: string) {
+    const row = this.db.prepare('SELECT * FROM idempotency_keys WHERE key=?').get(key);
+    if (!row) return;
+    if (request !== row.request) throw new ApiError(409, 'key_conflict', 'Key already used for a different request.');
+    return this.agent(String(row.agentId));
+  }
+
+  enqueue(key: string, request: string, spec: Launch, existing?: string) {
+    const id = existing ?? randomUUID(); // also the stable Pi session and workspace identifier
+    const runId = randomUUID();
+    const time = now();
+    this.transaction(id, () => {
+      if (!existing) {
+        const title = Array.from(spec.prompt.trim().replace(/\s+/g, ' ')).slice(0, 80).join('');
+        this.db.prepare(`INSERT INTO agents(id,projectId,modelId,title,runId,createdAt,updatedAt) VALUES(?,?,?,?,?,?,?)`)
+          .run(id, spec.projectId, spec.modelId, title, runId, time, time);
+      } else this.db.prepare('UPDATE agents SET runId=? WHERE id=?').run(runId, id);
+      this.db.prepare("INSERT INTO runs(id,agentId,state,createdAt) VALUES(?,?,'queued',?)").run(runId, id, time);
+      this.db.prepare('INSERT INTO idempotency_keys VALUES(?,?,?)').run(key, request, id);
+      this.append(id, { type: 'state.changed', payload: { state: 'queued' } });
+      this.append(id, { type: 'message.completed', payload: { role: 'user', text: spec.prompt } });
+    });
+    return this.agent(id);
+  }
+
+  record(id: string, event: Entry) {
+    this.transaction(id, () => this.append(id, event));
+  }
+
+  private transition(id: string, state: State) {
+    const changed = this.db.prepare(`UPDATE runs SET state=?, startedAt=COALESCE(startedAt, ?)
+      WHERE agentId=? AND endedAt IS NULL`).run(state, state === 'starting' ? now() : null, id);
+    if (!changed.changes) throw new Error('Agent is not active.');
+    this.append(id, { type: 'state.changed', payload: { state } });
+  }
+
+  progress(id: string, state: 'starting' | 'running' | 'cancel_requested') {
+    this.transaction(id, () => this.transition(id, state));
+  }
+
+  settle(id: string, { state, message }: Outcome) {
+    this.transaction(id, () => {
+      if (message) this.append(id, { type: 'error', payload: { message } });
+      this.transition(id, state);
+      this.db.prepare('UPDATE runs SET endedAt=?, failure=? WHERE agentId=? AND endedAt IS NULL')
+        .run(now(), message ?? null, id);
+      this.append(id, { type: 'run.settled', payload: { state } });
+    });
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Relay v1 event",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "agentId", "runId", "seq", "timestamp", "type", "payload"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "agentId": { "type": "string", "minLength": 1 },
+    "runId": { "type": "string", "minLength": 1 },
+    "seq": { "type": "integer", "minimum": 1 },
+    "timestamp": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$" },
+    "type": { "type": "string" },
+    "payload": { "type": "object" }
+  },
+  "oneOf": [
+    { "properties": { "type": { "const": "state.changed" }, "payload": { "$ref": "#/$defs/state" } } },
+    { "properties": { "type": { "const": "run.settled" }, "payload": {
+      "allOf": [{ "$ref": "#/$defs/state" }, { "type": "object", "properties": { "state": { "enum": ["succeeded", "failed", "interrupted", "cancelled"] } } }]
+    } } },
+    { "properties": { "type": { "const": "message.delta" }, "payload": {
+      "type": "object", "required": ["text"], "additionalProperties": false, "properties": { "text": { "type": "string" } }
+    } } },
+    { "properties": { "type": { "const": "message.completed" }, "payload": {
+      "type": "object", "required": ["role", "text"], "additionalProperties": false,
+      "properties": { "role": { "enum": ["user", "assistant"] }, "text": { "type": "string" } }
+    } } },
+    { "properties": { "type": { "const": "tool.started" }, "payload": {
+      "type": "object", "required": ["name", "toolCallId"], "additionalProperties": false,
+      "properties": { "name": { "type": "string" }, "toolCallId": { "type": "string" } }
+    } } },
+    { "properties": { "type": { "const": "tool.finished" }, "payload": {
+      "type": "object", "required": ["name", "toolCallId", "status"], "additionalProperties": false,
+      "properties": { "name": { "type": "string" }, "toolCallId": { "type": "string" }, "status": { "enum": ["success", "error"] } }
+    } } },
+    { "properties": { "type": { "const": "error" }, "payload": {
+      "type": "object", "required": ["message"], "additionalProperties": false, "properties": { "message": { "type": "string" } }
+    } } }
+  ],
+  "$defs": {
+    "state": {
+      "type": "object", "required": ["state"], "additionalProperties": false,
+      "properties": { "state": { "enum": ["queued", "starting", "running", "cancel_requested", "succeeded", "failed", "cancelled", "interrupted"] } }
+    }
+  }
+}
