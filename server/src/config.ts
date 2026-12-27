@@ -3,9 +3,12 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { fixtureModel, startFixture } from './pi-fixture.ts';
 
 export const project = { id: 'scratch', name: 'Relay scratch (disposable)', executionProfileIds: ['scratch'] };
-export type Backend = { adapter: 'mock' } | { adapter: 'pi'; executable: string };
+export type Backend = { adapter: 'mock' } | {
+  adapter: 'pi'; executable: string; fixture?: (root: string) => ReturnType<typeof startFixture>;
+};
 export interface Config {
   backend: Backend;
   root: string;
@@ -48,13 +51,22 @@ export function config(): Config {
   if (![1, 2].includes(concurrency)) throw new Error('Expected concurrency 1 or 2.');
   const mode = process.env.RELAY_ADAPTER ?? 'mock';
   if (mode === 'mock') return { root, verifier, concurrency, backend: { adapter: 'mock' }, models: ['mock/fixture'] };
-  if (mode !== 'pi' || userInfo().username !== 'relay' || process.getuid!() === 0) {
+  if ((mode !== 'pi' && mode !== 'pi-fixture') || process.getuid!() === 0 || userInfo().username !== 'relay') {
     throw new Error('Pi mode requires the dedicated non-root relay account.');
   }
   const executable = process.env.RELAY_PI ?? '';
+  if (!isAbsolute(executable) || !statSync(executable).isFile()) throw new Error('Set an absolute RELAY_PI path.');
+  if (mode === 'pi-fixture') {
+    if (process.env.RELAY_MODELS !== undefined) throw new Error('Do not configure live models for the Pi fixture.');
+    // Share only the Relay verifier, never sessions, SQLite, Pi configuration or HOME with live Pi.
+    const scratch = privateDir(join(root, 'pi-fixture'));
+    checkPiVersion(executable, scratch);
+    return { root: scratch, verifier, concurrency, models: [fixtureModel],
+      backend: { adapter: 'pi', executable, fixture: startFixture } };
+  }
   const models = (process.env.RELAY_MODELS ?? '').split(',');
-  if (!isAbsolute(executable) || !statSync(executable).isFile() || models.some(id =>
-    !/^[a-zA-Z0-9][\w.-]{0,63}\/[a-zA-Z0-9][\w./-]{0,127}$/.test(id) || id.startsWith('mock/'))) {
+  if (models.some(id => !/^[a-zA-Z0-9][\w.-]{0,63}\/[a-zA-Z0-9][\w./-]{0,127}$/.test(id) ||
+    id.startsWith('mock/') || id.startsWith('relay-fixture/'))) {
     throw new Error('Set RELAY_PI and an exact provider/model allowlist.');
   }
   checkPiVersion(executable, root);

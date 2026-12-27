@@ -16,7 +16,7 @@ export interface Job {
 }
 export type Worker = (job: Job) => Promise<Outcome>;
 
-function launch(config: Config, job: Job, mockDelay: number) {
+function launch(config: Config, job: Job, mockDelay: number, fixtureDir?: string) {
   const { backend, root } = config;
   const ws = workspace(root, job.id);
   const slash = job.modelId.indexOf('/');
@@ -26,7 +26,7 @@ function launch(config: Config, job: Job, mockDelay: number) {
   const args = backend.adapter === 'mock' ? [
     fileURLToPath(new URL('../../shared/fixtures/mock-pi.mjs', import.meta.url)), job.id, model, String(mockDelay),
   ] : [
-    '--mode', 'rpc', '--offline', '--agent-dir', ws.config,
+    '--mode', 'rpc', '--offline', '--agent-dir', fixtureDir ?? ws.config,
     '--session-dir', ws.sessions, '--session-id', job.id, '--provider', provider, '--model', model,
     '--no-approve', '--no-extensions', '--no-mcp', '--no-skills', '--no-context-files',
     '--no-prompt-templates', '--no-themes', '--no-builtin-tools', '--tools', 'fixture_read',
@@ -39,10 +39,10 @@ function launch(config: Config, job: Job, mockDelay: number) {
 }
 
 // One process at a time per agent. Reopen the same Pi session on an explicit follow-up.
-export function rpcWorker(config: Config, mockDelay = 600): Worker {
+export function rpcWorker(config: Config, mockDelay = 600, fixtureDir?: string): Worker {
   return async job => {
     if (!config.models.includes(job.modelId)) throw new Error('Model is no longer allowed.');
-    const child = launch(config, job, mockDelay);
+    const child = launch(config, job, mockDelay, fixtureDir);
     return new Promise<Outcome>(resolve => {
       let outcome: Outcome | undefined;
       let prompted = false;

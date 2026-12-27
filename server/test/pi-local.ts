@@ -1,75 +1,81 @@
-// Optional integration: the installed CLI, not a live model. The only provider is an
-// OpenAI-compatible fixture bound to a random loopback port with a dummy credential.
+// Optional integration: real CLI, scripted loopback model. No live provider or owner config.
 import assert from 'node:assert/strict';
-import { renameSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
 import { once } from 'node:events';
-import type { AddressInfo } from 'node:net';
+import { readdirSync, renameSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { test } from 'node:test';
-import { checkPiVersion, privateDir } from '../src/config.ts';
-import { mock, start, temporary } from './helpers.ts';
+import { setTimeout as pause } from 'node:timers/promises';
+import { WebSocket } from 'ws';
+import { checkPiVersion, type Config } from '../src/config.ts';
+import type { RelayEvent } from '../src/domain.ts';
+import { fixtureModel, startFixture } from '../src/pi-fixture.ts';
+import { headers, mock, start, temporary } from './helpers.ts';
 
-test('isolated Pi CLI: only fixture_read, two sessions, tool, replay, follow-up and abort', { timeout: 45000 }, async t => {
+test('Pi CLI: concurrent tool calls, WS replay, restart, session isolation and stop', { timeout: 60000 }, async t => {
   const executable = process.env.RELAY_TEST_PI ?? '';
   assert.ok(isAbsolute(executable), 'Set RELAY_TEST_PI to the absolute path of Pi 1.9.0');
   const root = temporary(t);
   checkPiVersion(executable, root);
   const requests: { messages: { role: string; content: unknown }[]; tools: { function: { name: string } }[] }[] = [];
-  const provider = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    const data = JSON.parse(body);
-    requests.push(data);
-    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-    const send = (delta: object, finish_reason: string | null = null) => res.write(`data: ${JSON.stringify({
-      id: 'local', model: 'stations', object: 'chat.completion.chunk', created: 1,
-      choices: [{ index: 0, delta, finish_reason }],
-    })}\n\n`);
-    send({ role: 'assistant' });
-    const last = data.messages.at(-1);
-    if (JSON.stringify(last).includes('WAIT_FOR_STOP')) return;
-    if (last.role === 'tool') {
-      send({ content: 'The station is ' });
-      send({ content: 'Summit.' });
-      send({}, 'stop');
-    } else {
-      send({ tool_calls: [{ index: 0, id: `call${requests.length}`, type: 'function',
-        function: { name: 'fixture_read', arguments: '{}' } }] });
-      send({}, 'tool_calls');
-    }
-    res.end('data: [DONE]\n\n');
-  });
-  provider.listen(0, '127.0.0.1');
-  await once(provider, 'listening');
-  t.after(() => { provider.close(); provider.closeAllConnections(); });
-  const { port } = provider.address() as AddressInfo;
-  writeFileSync(join(privateDir(join(root, 'pi')), 'models.json'), JSON.stringify({ providers: {
-    'relay-fixture': { baseUrl: `http://127.0.0.1:${port}/v1`, api: 'openai-completions', apiKey: 'dummy',
-      models: [{ id: 'stations' }] },
-  } }));
-  const { launch, events, waitFor, post } = await start(t, {
-    ...mock(root), backend: { adapter: 'pi', executable }, models: ['relay-fixture/stations'],
-  });
-  const [a, b] = await Promise.all([launch('station A'), launch('station B')]);
-  await Promise.all([waitFor(a.id, 'succeeded', 15000), waitFor(b.id, 'succeeded', 15000)]);
-  const first = await events(a.id);
-  assert.ok(first.some(e => e.type === 'tool.finished' && e.payload.status === 'success'));
-  assert.ok(first.some(e => e.type === 'message.completed' && e.payload.text === 'The station is Summit.'));
+  const settings: Config = {
+    ...mock(root), models: [fixtureModel],
+    backend: { adapter: 'pi', executable, fixture: path => startFixture(path, data => requests.push(data)) },
+  };
+  const first = await start(t, settings);
+  const url = await first.app.listen({ host: '127.0.0.1', port: 0 });
+  assert.equal((await first.get('/health')).json().adapter, 'pi');
+  assert.match((await first.get('/models')).json().models[0].name, /scripted test only/);
+  const [a, b] = await Promise.all([first.launch('station A'), first.launch('station B')]);
+  const received: RelayEvent[] = [];
+  function watch(after: number, until: RelayEvent['type']) {
+    const ws = new WebSocket(`${url.replace('http:', 'ws:')}/api/v1/events?agentId=${a.id}&after=${after}`, { headers });
+    ws.on('message', raw => {
+      const event = JSON.parse(raw.toString());
+      received.push(event);
+      if (event.type === until) ws.close();
+    });
+    return once(ws, 'close');
+  }
+  await watch(0, 'message.delta');
+  assert.ok(received.some(e => e.type === 'tool.finished' && e.payload.status === 'success'));
+  const [done] = await Promise.all([first.waitFor(a.id, 'succeeded', 15000), first.waitFor(b.id, 'succeeded', 15000)]);
+  await watch(received.at(-1)!.seq, 'run.settled');
+  assert.deepEqual(received, await first.events(a.id));
+  assert.equal(received.length, done.latestSeq);
+  assert.ok(received.some(e => e.type === 'message.completed' && e.payload.text.includes('turn 1. Orchard → River → Summit.')));
+  const c = await first.launch('/wait');
+  await first.waitFor(c.id, 'running', 10000);
+  await first.app.close();
+  assert.ok(!readdirSync(root).some(name => name.startsWith('fixture-config-')));
+
+  const { launch, events, waitFor, post } = await start(t, settings);
+  await waitFor(c.id, 'interrupted');
+  assert.deepEqual(await events(a.id), received);
   assert.equal((await post(`/${a.id}/messages`, { prompt: 'second task' })).statusCode, 202);
   await waitFor(a.id, 'succeeded', 15000);
-  assert.equal(requests.length, 6);
+  assert.ok((await events(a.id, done.latestSeq)).some(e => e.type === 'message.completed' && e.payload.text.includes('turn 2.')));
   for (const req of requests) assert.deepEqual(req.tools.map(tool => tool.function.name), ['fixture_read']);
   const followUp = JSON.stringify(requests.at(-1)?.messages);
   assert.match(followUp, /station A/);
   assert.doesNotMatch(followUp, /station B/);
   assert.match(followUp, /Orchard/);
+  const before = requests.length;
   renameSync(join(root, 'sessions', a.id), join(root, 'saved'));
   await post(`/${a.id}/messages`, { prompt: 'must not reach provider without history' });
   await waitFor(a.id, 'failed', 10000);
-  assert.equal(requests.length, 6);
-  const c = await launch('WAIT_FOR_STOP');
-  await waitFor(c.id, 'running', 10000);
-  assert.equal((await post(`/${c.id}/cancel`)).statusCode, 200);
-  await waitFor(c.id, 'cancelled');
+  assert.equal(requests.length, before);
+
+  const [d, e] = await Promise.all([launch('/wait A'), launch('/wait B')]);
+  const until = Date.now() + 10000;
+  for (const id of [d.id, e.id]) {
+    while (!(await events(id)).some(event => event.type === 'message.delta')) {
+      assert.ok(Date.now() < until, 'Both workers should stream before stop');
+      await pause(50);
+    }
+  }
+  assert.equal((await post(`/${d.id}/cancel`)).statusCode, 200);
+  await waitFor(d.id, 'cancelled');
+  await waitFor(e.id, 'running');
+  await post(`/${e.id}/cancel`);
+  await waitFor(e.id, 'cancelled');
 });

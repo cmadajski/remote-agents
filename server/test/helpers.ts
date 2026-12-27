@@ -6,7 +6,6 @@ import type { TestContext } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { createServer } from '../src/api.ts';
 import { type Config, digest } from '../src/config.ts';
-import { rpcWorker } from '../src/rpc.ts';
 import type { Agent, Launch, RelayEvent, State } from '../src/domain.ts';
 
 export function temporary(t: TestContext) {
@@ -21,7 +20,7 @@ export function mock(root: string): Config {
   return { root, backend: { adapter: 'mock' }, verifier: digest(token), models: [spec.modelId], concurrency: 2 };
 }
 export async function start(t: TestContext, config = mock(temporary(t)), delay = 10) {
-  const app = await createServer(config, rpcWorker(config, delay));
+  const app = await createServer(config, delay);
   t.after(async () => { await app.close(); });
   const post = (path: string, payload?: object, key: string = randomUUID()) => app.inject({
     method: 'POST', url: '/api/v1/agents' + path, headers: { ...headers, 'idempotency-key': key }, payload,

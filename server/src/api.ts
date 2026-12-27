@@ -26,20 +26,22 @@ function key(req: FastifyRequest) {
   return value.toLowerCase();
 }
 
-export async function createServer(config: Config, worker = rpcWorker(config)) {
+export async function createServer(config: Config, mockDelay?: number) {
   const app = Fastify({
     bodyLimit: 64 * 1024, requestTimeout: 15_000, connectionTimeout: 30_000,
     ajv: { customOptions: { coerceTypes: false, removeAdditional: false } },
   });
   const store = new Store(config.root);
-  const supervisor = new Supervisor(store, config, worker);
+  const fixture = config.backend.adapter === 'pi' ? await config.backend.fixture?.(config.root)
+    .catch(error => { store.close(); throw error; }) : undefined;
+  const supervisor = new Supervisor(store, config, rpcWorker(config, mockDelay, fixture?.dir));
   await app.register(websocket, { options: { maxPayload: 1024, perMessageDeflate: false } });
   await app.register(rateLimit, { global: false });
   // Single owner behind a loopback proxy. Never take a rate-limit identity from forwarded headers.
   app.addHook('onRequest', app.rateLimit({ max: 240, timeWindow: '1 minute', keyGenerator: () => 'relay' }));
   app.addHook('onClose', async () => {
-    await supervisor.shutdown();
-    store.close();
+    try { await supervisor.shutdown(); }
+    finally { store.close(); fixture?.close(); }
   });
   app.addHook('onRequest', async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
@@ -67,7 +69,8 @@ export async function createServer(config: Config, worker = rpcWorker(config)) {
   }));
   app.get(base + '/projects', async () => ({ projects: [project] }));
   app.get(base + '/models', async () => ({
-    models: config.models.map(id => ({ id, name: config.backend.adapter === 'mock' ? 'Mock • test only' : id })),
+    models: config.models.map(id => ({ id, name: config.backend.adapter === 'mock' ? 'Mock • test only'
+      : fixture ? 'Pi • scripted test only' : id })),
   }));
   app.get<{ Querystring: { limit?: string; offset?: string } }>(base + '/agents', {
     schema: { querystring: object({ limit: { type: 'string', pattern: '^([1-9]|[1-4][0-9]|50)$' }, offset: number }, []) },
