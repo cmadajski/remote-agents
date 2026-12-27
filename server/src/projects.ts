@@ -1,14 +1,17 @@
-// Phase 2B host library for synthetic exports only. Independent of the scratch
+// Phase 2B/2C host library for synthetic exports only. Independent of the scratch
 // supervisor, SQLite state and RPC. No client-supplied paths or execution profiles.
-import {
-  closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync,
-  realpathSync, renameSync, rmdirSync, rmSync, writeFileSync,
-} from 'node:fs';
+import { lstatSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { uuid } from './domain.ts';
-import { type Base, checkPath, createBranch, importBundle, limits, materialize, objectFormat, verifyBranch } from './git-base.ts';
+import { type Base, baseFiles, createBranch, importBundle, limits, objectFormat, verifyBranch } from './git-base.ts';
+import { directory, readPrivate, syncDirectory, writeTree } from './project-files.ts';
+import { establishBaseline, reconcile, restore, runBatches } from './recovery.ts';
 
 export type Approval = Base & { id: string };
+
+function verifyBase({ repo, base }: { repo: string; base: Approval }) {
+  verifyBranch(directory(repo), base.branch, base.commit);
+}
 
 function projectId(id: string) {
   if (typeof id !== 'string' || !/^[a-z][a-z0-9-]{0,47}$/.test(id) || id === 'scratch') {
@@ -17,70 +20,19 @@ function projectId(id: string) {
   return id;
 }
 
-function directory(path: string) {
-  const info = lstatSync(path);
-  if (!info.isDirectory() || info.uid !== process.getuid!() || (info.mode & 0o077) || realpathSync(path) !== path) {
-    throw new Error('Expected an owned, private, canonical directory.');
-  }
-  return path;
-}
-
 function reserve(path: string, message: string) {
   try { mkdirSync(path, { mode: 0o700 }); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(message);
     throw error;
   }
-  return path;
-}
-
-function readPrivate(path: string, max = 4096) {
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    const s = fstatSync(fd);
-    if (!s.isFile() || s.uid !== process.getuid!() || s.nlink !== 1 || (s.mode & 0o077) || s.size > max) {
-      throw new Error('Unsafe or oversized private file.');
-    }
-    const bytes = Buffer.alloc(s.size);
-    const n = readSync(fd, bytes, 0, bytes.length, 0);
-    if (n !== s.size) throw new Error('Incomplete private file.');
-    return bytes;
-  } finally { closeSync(fd); }
 }
 
 function publish(dir: string, value: object) {
   const pending = join(dir, 'pending.json');
-  writeFileSync(pending, JSON.stringify(value), { mode: 0o600, flag: 'wx' });
+  writeFileSync(pending, JSON.stringify(value), { mode: 0o600, flag: 'wx', flush: true });
   renameSync(pending, join(dir, 'record.json'));
-}
-
-// Quiescent fixture check, not a secure traversal primitive for a live mount.
-// Never reuse a redirected directory or pass links/special files to a later relabel.
-function validateFiles(root: string) {
-  let remaining = limits.files * limits.depth;
-  let files = 0;
-  let total = 0;
-  const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-  function visit(relative: string) {
-    const names = readdirSync(join(root, relative), { encoding: 'buffer' });
-    remaining -= names.length;
-    if (remaining < 0) throw new Error('Too many workspace entries.');
-    for (const name of names) {
-      const path = relative + utf8.decode(name);
-      checkPath(path);
-      const stat = lstatSync(join(root, path));
-      if (stat.uid !== process.getuid!() || (stat.mode & 0o6000)) throw new Error('Unsafe workspace owner or mode.');
-      if (stat.isDirectory()) {
-        visit(path + '/');
-        continue;
-      }
-      if (!stat.isFile() || stat.nlink !== 1) throw new Error('Unsafe workspace entry.');
-      total += stat.size;
-      files++;
-      if (files > limits.files || stat.size > limits.file || total > limits.total) throw new Error('Oversized workspace.');
-    }
-  }
-  visit('');
+  syncDirectory(dir);
 }
 
 export class ProjectRegistry {
@@ -93,6 +45,7 @@ export class ProjectRegistry {
       if (!lstatSync(path, { throwIfNoEntry: false })) mkdirSync(path, { mode: 0o700 });
       directory(path);
     }
+    syncDirectory(root);
   }
 
   private area(name: 'incoming' | 'projects' | 'agents') {
@@ -104,16 +57,19 @@ export class ProjectRegistry {
   register({ id, branch, commit }: Approval) {
     const record = { version: 1, id: projectId(id), branch, commit, objectFormat: objectFormat({ branch, commit }) };
     const bundle = readPrivate(join(this.area('incoming'), `${id}.bundle`), limits.bundle);
-    const dir = reserve(join(this.area('projects'), id), 'Project already registered or pending.');
+    const parent = this.area('projects');
+    const dir = join(parent, id);
+    reserve(dir, 'Project already registered or pending.');
     try {
       const repo = join(dir, 'repo.git');
       mkdirSync(repo, { mode: 0o700 });
       importBundle(repo, record, bundle);
-      publish(dir, record);
     } catch (error) {
       rmSync(dir, { recursive: true }); // unpublished import only; never remove the export
       throw error;
     }
+    publish(dir, record);
+    syncDirectory(parent);
     return { ...record, excluded: ['staged edits', 'unstaged edits', 'untracked and ignored working files', 'other refs'] };
   }
 
@@ -123,12 +79,14 @@ export class ProjectRegistry {
     const { branch, commit } = record;
     const format = objectFormat({ branch, commit });
     if (record.version !== 1 || record.id !== id || record.objectFormat !== format) throw new Error('Invalid project record.');
-    const repo = directory(join(dir, 'repo.git'));
-    verifyBranch(repo, branch, commit);
-    return { repo, base: { id, branch, commit } as Approval };
+    return { repo: join(dir, 'repo.git'), base: { id, branch, commit } as Approval };
   }
 
-  project(id: string) { return this.load(id).base; }
+  project(id: string) {
+    const project = this.load(id);
+    verifyBase(project);
+    return project.base;
+  }
 
   private target(id: string, agentId: string) {
     if (typeof agentId !== 'string' || !uuid.test(agentId) || agentId !== agentId.toLowerCase()) {
@@ -136,43 +94,61 @@ export class ProjectRegistry {
     }
     const { repo, base } = this.load(id);
     const dir = join(this.area('agents'), agentId);
-    const record = { version: 1, projectId: id, agentId, baseCommit: base.commit, branch: `relay/${agentId}` };
-    return { repo, dir, record };
+    const record = { version: 2, projectId: id, agentId, baseCommit: base.commit, branch: `relay/${agentId}` };
+    return { repo, dir, record, base };
   }
 
   createWorkspace(id: string, agentId: string) {
-    const { repo, dir, record } = this.target(id, agentId);
+    const target = this.target(id, agentId);
+    verifyBase(target);
+    const { repo, dir, record } = target;
+    const base = baseFiles(repo, record.baseCommit);
     reserve(dir, 'Workspace already exists or is pending.');
     const files = join(dir, 'files');
     try {
       mkdirSync(files, { mode: 0o700 });
-      materialize(repo, record.baseCommit, files);
+      writeTree(files, base);
     } catch (error) {
       rmSync(dir, { recursive: true }); // only our new, unpublished copy
       throw error;
     }
-    // From ref creation onward, preserve ambiguous state for reconciliation.
-    // Never reuse an agent ID or silently reset a surviving branch or files.
+    // Preserve ambiguous ref creation or checkpoint failures. Publish the
+    // workspace identity only after verifying a restorable committed baseline.
     createBranch(repo, record.branch, record.baseCommit);
+    establishBaseline(target, base);
     publish(dir, record);
+    syncDirectory(this.area('agents'));
     return record;
   }
 
-  // Exclusive across registry instances/processes. A crash leaves a blocking
-  // marker outside the files; no timeout-based lock stealing or automatic retry.
+  private workspace(id: string, agentId: string) {
+    const target = this.target(id, agentId);
+    if (readPrivate(join(directory(target.dir), 'record.json')).toString() !== JSON.stringify(target.record)) {
+      throw new Error('Workspace identity mismatch.');
+    }
+    // Restore is read-only with respect to Git. Loss of refs must not make an
+    // otherwise verified comparison copy inaccessible or permit a new writer.
+    function verifyGit() {
+      verifyBase(target);
+      verifyBranch(target.repo, target.record.branch, target.record.baseCommit);
+    }
+    return { ...target, verifyGit };
+  }
+
+  reconcile(id: string, agentId: string) { return reconcile(this.workspace(id, agentId)); }
+
+  restore(id: string, agentId: string, checkpointId: string) {
+    return restore(this.workspace(id, agentId), checkpointId);
+  }
+
+  async runBatches<T>(id: string, agentId: string, batches: readonly ((files: string) => Promise<T>)[], signal?: AbortSignal) {
+    const target = this.workspace(id, agentId);
+    target.verifyGit();
+    return runBatches(target, batches, signal);
+  }
+
   async withWriter<T>(id: string, agentId: string, use: (files: string) => Promise<T>): Promise<T> {
-    const { repo, dir, record } = this.target(id, agentId);
-    const lock = reserve(join(directory(dir), 'writer'), 'Workspace busy or interrupted.');
-    try {
-      if (readPrivate(join(dir, 'record.json')).toString() !== JSON.stringify(record)) {
-        throw new Error('Workspace identity mismatch.');
-      }
-      verifyBranch(repo, record.branch, record.baseCommit);
-      const files = directory(join(dir, 'files'));
-      validateFiles(files);
-      const result = await use(files);
-      validateFiles(directory(files));
-      return result;
-    } finally { rmdirSync(lock); }
+    const [result] = await this.runBatches(id, agentId, [use]);
+    return result!;
   }
 }

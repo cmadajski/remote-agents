@@ -2,62 +2,14 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
-  chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync,
+  chmodSync, existsSync, linkSync, lstatSync, readdirSync, readFileSync,
   renameSync, symlinkSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { test, type TestContext } from 'node:test';
+import { test } from 'node:test';
 import { checkPath, limits } from '../src/git-base.ts';
 import { ProjectRegistry } from '../src/projects.ts';
-import { temporary } from './helpers.ts';
-
-// Owner side is test-only. No existing checkout, real identity or Git configuration.
-function git(cwd: string, ...args: string[]) {
-  return execFileSync('/usr/bin/git', args, { cwd, timeout: 5000, maxBuffer: 4 << 20,
-    stdio: ['ignore', 'pipe', 'ignore'], env: {
-      PATH: '/usr/bin', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_ALLOW_PROTOCOL: '',
-      GIT_AUTHOR_NAME: 'Synthetic', GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
-      GIT_COMMITTER_NAME: 'Synthetic', GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
-    } });
-}
-
-function setup(t: TestContext, format = 'sha256') {
-  const root = temporary(t);
-  const source = join(root, 'desktop');
-  const state = join(root, 'service');
-  mkdirSync(state, { mode: 0o700 });
-  const registry = new ProjectRegistry(state);
-  const id = 'example';
-  const branch = 'main';
-  const repo = join(state, 'projects', id, 'repo.git');
-  const bundle = join(state, 'incoming', id + '.bundle');
-  git(root, 'init', '--quiet', '--template=', '--initial-branch=main', `--object-format=${format}`, source);
-  const src = (...args: string[]) => git(source, ...args);
-  mkdirSync(join(source, 'src'));
-  writeFileSync(join(source, 'src/number'), '21');
-  writeFileSync(join(source, 'src/executable'), 'not a command', { mode: 0o700 });
-  writeFileSync(join(source, 'empty'), '');
-  writeFileSync(join(source, 'binary é'), Buffer.from([0, 255, 10, 0]));
-  writeFileSync(join(source, '.gitignore'), 'ignored\n');
-  writeFileSync(join(source, '.gitattributes'), 'src/number export-ignore filter=fixture\n');
-  src('add', '--all');
-  src('commit', '-qm', 'base');
-  const commit = src('rev-parse', 'HEAD').toString().trim();
-  function send(...refs: string[]) {
-    const bytes = src('bundle', 'create', '-', ...(refs.length ? refs : ['refs/heads/main']));
-    writeFileSync(bundle, bytes, { mode: 0o600 });
-  }
-  return { source, state, registry, id, branch, repo, bundle, src, commit, send, approval: { id, branch, commit } };
-}
-
-// Include the index, objects, refs, config and reflogs as well as working files.
-function snapshot(root: string) {
-  return readdirSync(root, { recursive: true, encoding: 'utf8' }).sort().map(name => {
-    const path = join(root, name);
-    const stat = lstatSync(path);
-    return [name, stat.ino, stat.nlink, stat.mode, stat.mtimeMs, stat.isFile() ? readFileSync(path) : null];
-  });
-}
+import { git, setup, snapshot } from './project-fixture.ts';
 
 for (const format of ['sha1', 'sha256']) {
   test(`projects: ${format} single-ref export, two isolated branches, unchanged dirty desktop`, async t => {
@@ -239,20 +191,23 @@ test('projects: preserve edits on worker failure, block mismatched identities an
   await assert.rejects(registry.withWriter(id, agent, async path => {
     symlinkSync('../record.json', join(path, 'link'));
   }), /Unsafe/);
-  await assert.rejects(registry.withWriter(id, agent, blocked), /Unsafe/);
+  // Failed protection now blocks reuse even after the suspect link disappears.
   unlinkSync(join(files, 'link'));
-  linkSync(join(dir, 'record.json'), join(files, 'link'));
-  await assert.rejects(registry.withWriter(id, agent, blocked), /Unsafe/);
-  unlinkSync(join(files, 'link'));
-  writeFileSync(join(files, '.git'), 'gitdir: ../other');
-  await assert.rejects(registry.withWriter(id, agent, blocked), /Unsafe/);
-  unlinkSync(join(files, '.git'));
-  renameSync(files, files + '-saved');
-  await assert.rejects(registry.withWriter(id, agent, blocked), /ENOENT/);
-  symlinkSync(files + '-saved', files);
-  await assert.rejects(registry.withWriter(id, agent, blocked), /canonical/);
-  unlinkSync(files);
-  renameSync(files + '-saved', files);
+  await assert.rejects(registry.withWriter(id, agent, blocked), /interrupted/);
+  for (const kind of ['hardlink', 'git', 'missing', 'redirected']) {
+    const other = randomUUID();
+    registry.createWorkspace(id, other);
+    const copy = join(state, 'agents', other, 'files');
+    if (kind === 'hardlink') linkSync(join(dir, 'record.json'), join(copy, 'link'));
+    else if (kind === 'git') writeFileSync(join(copy, '.git'), 'gitdir: ../other');
+    else {
+      renameSync(copy, copy + '-saved');
+      if (kind === 'redirected') symlinkSync(copy + '-saved', copy);
+    }
+    const error = kind === 'missing' ? /missing/ : kind === 'redirected' ? /canonical/ : /Unsafe/;
+    await assert.rejects(registry.withWriter(id, other, blocked), error);
+    if (kind === 'hardlink') unlinkSync(join(copy, 'link'));
+  }
   git(repo, 'update-ref', '-d', `refs/heads/relay/${agent}`);
   await assert.rejects(registry.withWriter(id, agent, blocked), /Git/);
   assert.equal(readFileSync(join(files, 'edit'), 'utf8'), 'keep');

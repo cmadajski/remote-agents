@@ -6,6 +6,8 @@ For the separate [Phase 2A sandbox probe](sandbox-probe.md), start with offline 
 
 For [Phase 2B](project-workspaces.md), run `(cd server && node --test test/projects.test.ts)` to exercise registration, independent branches and writer exclusion entirely on synthetic local repositories. No live checkout, service or Podman is required.
 
+For [Phase 2C](recovery.md), run `(cd server && node --test test/recovery.test.ts)` for synthetic checkpoints, interruption, disk pressure and restore after tree deletion. The proof is local to the test registry. Do not apply it to the daemon's state.
+
 ## Local exercise
 
 With the mock running, use a second private Bash terminal with `curl`, `uuidgen` and `jq`. Keep shell tracing off. Read the Relay token interactively; do not put it on a command line or in a URL.
@@ -182,7 +184,7 @@ If you're away from the workstation, use an existing trusted SSH connection to y
 
 ## Recovery and rollback
 
-**Current scope:** these are manual operator procedures. There is no automatic workspace checkpoint or GitHub backup yet. The 90-minute test service deletes its state on stop or expiry; do not use it for valuable work. The [Phase 2 recovery design](adr/0002-sandbox-recovery-and-git.md) requires separate durable storage and a tested restore path before real editing.
+**Current daemon scope:** these are manual operator procedures. There is no automatic scratch checkpoint or GitHub backup. The [2C recovery library](recovery.md) is separate and synthetic only. The 90-minute test service deletes its state on stop or expiry; do not use it for valuable work. The [Phase 2 recovery design](adr/0002-sandbox-recovery-and-git.md) requires separate durable storage and a tested restore path before real editing.
 
 - Stop requests do not undo effects. Inspect `/var/lib/relay/workspaces/<agent UUID>` and `sessions/<agent UUID>` before any relaunch. Check `systemctl status` and the service cgroup for unexpected workers; never retry paid work blindly.
 - Persistent service retention: no automatic deletion. Monitor `sudo du -sh /var/lib/relay`. Stop the service before backup, updates or restore. On an encrypted volume make a private snapshot, e.g. `sudo cp -a /var/lib/relay /encrypted/backups/relay-before-update` (new destination). This includes SQLite/WAL, projects, credentials and Pi sessions. Never upload it. For disposable development data, stop and move the entire state directory to a private archive rather than deleting individual files.

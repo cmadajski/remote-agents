@@ -1,24 +1,38 @@
-// Trusted host-side Git for the Phase 2B fixture. cwd is always our private bare
+// Trusted host-side Git for synthetic fixtures. cwd is always our private bare
 // repository, never the exporter, a workspace, or a directory from a request.
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 
 export type Base = { branch: string; commit: string };
 export const limits = { bundle: 8 << 20, files: 512, file: 1 << 20, total: 8 << 20, depth: 16 };
 
-function git(cwd: string, args: string[], input?: Buffer) {
-  try {
-    return execFileSync('/usr/bin/git', ['--git-dir=.', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
-      '-c', 'gc.auto=0', ...args], {
-      cwd, input, timeout: 10_000, maxBuffer: limits.total + (128 << 10), stdio: ['pipe', 'pipe', 'ignore'],
-      env: { PATH: '/usr/bin', LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
-        GIT_ATTR_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: '', GIT_NO_LAZY_FETCH: '1',
-        GIT_NO_REPLACE_OBJECTS: '1', GIT_OPTIONAL_LOCKS: '0' },
-    });
-  } catch {
-    throw new Error(`Local Git ${args[0]} failed.`); // don't propagate Git diagnostics or input
+function git(cwd: string, args: string[], input?: Buffer, workTree?: string) {
+  const result = spawnSync('/usr/bin/git', ['--git-dir=.', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
+    '-c', 'gc.auto=0', ...(workTree ? [`--work-tree=${workTree}`] : []), ...args], {
+    cwd, input, timeout: 10_000, maxBuffer: limits.total + (128 << 10),
+    env: { PATH: '/usr/bin', LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_ATTR_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: '', GIT_NO_LAZY_FETCH: '1',
+      GIT_NO_REPLACE_OBJECTS: '1', GIT_OPTIONAL_LOCKS: '0' },
+  });
+  const ignore = args[0] === 'check-ignore';
+  // check-ignore exits 1 for no matches. Don't silently accept unreadable ignore rules.
+  if (result.error || (ignore && result.stderr.length) ||
+      (result.status !== 0 && !(ignore && result.status === 1 && !result.stdout.length))) {
+    throw new Error(`Local Git ${args[0]} failed.`); // never forward diagnostics
   }
+  return result.stdout;
+}
+
+// Only after validating the entire quiescent tree. Prefix literal paths so a
+// leading colon cannot introduce pathspec magic. Never build a workspace index.
+export function ignoredPaths(repo: string, files: string, paths: string[]) {
+  if (!paths.length) return new Set<string>();
+  const input = Buffer.from(paths.map(path => `./${path}\0`).join(''));
+  const result = git(repo, ['check-ignore', '--no-index', '-z', '--stdin'], input, files);
+  const matches = result.toString().split('\0');
+  if (matches.pop() !== '' || matches.some(p => !p.startsWith('./') || !paths.includes(p.slice(2)))) {
+    throw new Error('Unexpected Git ignore output.');
+  }
+  return new Set(matches.map(path => path.slice(2)));
 }
 
 export function objectFormat({ branch, commit }: Base) {
@@ -93,9 +107,10 @@ export function importBundle(repo: string, base: Base, bundle: Buffer) {
 
 // Extract raw blobs, not a checkout or archive: no filters, export-ignore,
 // substitutions, LFS retrieval, hooks, index, .git pointer or hard links.
-export function materialize(repo: string, commit: string, files: string) {
+export function baseFiles(repo: string, commit: string) {
   const entries = manifest(repo, commit);
-  if (!entries.length) return;
+  if (!entries.length) return [];
+  const files = [];
   const data = git(repo, ['cat-file', '--batch'], Buffer.from(entries.map(e => e.id + '\n').join('')));
   let offset = 0;
   for (const { path, mode, size, id } of entries) {
@@ -103,10 +118,9 @@ export function materialize(repo: string, commit: string, files: string) {
     const start = offset + header.length;
     const end = start + size;
     if (!data.subarray(offset, start).equals(header) || data[end] !== 10) throw new Error('Invalid Git blob.');
-    const dest = join(files, path);
-    mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
-    writeFileSync(dest, data.subarray(start, end), { flag: 'wx', mode });
+    files.push({ path, mode, data: data.subarray(start, end) });
     offset = end + 1;
   }
   if (offset !== data.length) throw new Error('Unexpected Git output.');
+  return files;
 }
