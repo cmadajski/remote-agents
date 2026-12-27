@@ -1,0 +1,51 @@
+# Relay for Android · Phase 1
+
+Standalone Kotlin / Compose client for a single private Relay v1 host. The host owns the agents. This app only provides **Agents**, **New agent**, **Agent detail** and **Settings**. There is no embedded VPN, provider integration, shell, writable workspace or background service.
+
+## Build
+
+Open `android/` as the Gradle project, or run the commands below from `android/`.
+
+- Use a **full JDK 17** (`JAVA_HOME` and `javac`), not a Java 25 runtime. Use the same Gradle JDK in Android Studio.
+- Provide an existing Android SDK with **Platform 36** and **Build Tools 35.0.0**. Set `ANDROID_HOME` or use `sdk.dir=/absolute/path/to/sdk` in ignored `android/local.properties`. SDK auto-download is disabled. Platform Tools (`adb`) and a device/emulator running API 28+ are needed for device checks.
+- Pinned Gradle 8.13, Android Gradle Plugin 8.13.2, Kotlin/Compose compiler/serialization plugin 2.2.21, Compose BOM 2025.10.01. Minimum SDK 28, target/compile SDK 36. First build needs access to Gradle distributions and dependency repositories.
+
+```sh
+java -version
+javac -version
+./gradlew :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+# With an authorized test device/emulator:
+./gradlew :app:connectedDebugAndroidTest
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+The debug APK is for testing, not production distribution. The official [Gradle v8.13.0 wrapper](https://github.com/gradle/gradle/tree/v8.13.0) is included; no global Gradle is needed. Check the JAR against [Gradle's published checksum](https://services.gradle.org/distributions/gradle-8.13-wrapper.jar.sha256):
+
+```sh
+printf '%s  gradle/wrapper/gradle-wrapper.jar\n' 81a82aaea5abcc8ff68b3dfcb58b3c3c429378efd98e7433460610fecd7ae45f | sha256sum -c -
+```
+
+`gradle/wrapper/gradle-wrapper.properties` pins the [binary ZIP SHA-256](https://services.gradle.org/distributions/gradle-8.13-bin.zip.sha256), checked when the wrapper downloads it.
+
+## Connect and use
+
+1. Use the phone's existing private network connection to an operator-approved host with a valid, trusted TLS certificate. Start with the host's **mock** adapter. No endpoints or credentials are bundled.
+2. Enter the trusted **HTTPS origin only** (`https://` + hostname, optionally `:port`), not `/api/v1`, a URL containing a token, or a WebSocket URL. Enter the Relay bearer token alone, without `Bearer `. **Test & save** verifies authenticated v1 health before saving. A new host needs a freshly entered token.
+3. Verify the host and adapter. **Mock · test only** is a fixture, not model inference. **Pi · fixture tool only** may involve external model access and charges; use only with explicit authorization. Select a registered scratch project and an offered model, then enter a nonblank prompt of 1–8000 characters. No real project write access is offered.
+4. Tap an agent to see plain-text output, activity, errors and settlement. **Stop** needs confirmation; cancellation is a request, not rollback. **Send follow-up** is explicit and available only after `run.settled` for the current succeeded, failed or cancelled run. Interrupted runs cannot be resumed here.
+5. To change credentials, use **Settings → Test & save**. **Forget connection** removes local credentials and in-memory drafts; uninstall with `adb uninstall dev.relay.app` if desired. Neither action stops host agents, deletes host history nor revokes the host credential. Revoke or rotate it separately on the host.
+
+The saved origin and token are one AES-256-GCM record in app-private no-backup storage, encrypted with an Android Keystore key. The app disables cleartext traffic, redirects, backups and screen capture. REST and the WSS upgrade use `Authorization: Bearer …` headers only, normal TLS validation and no request logging. Don't place secrets in prompts, Gradle properties, URLs or source files.
+
+## Client behavior and limits
+
+- `RelayApi.kt` builds all routes under `/api/v1`. Launch sends `executionProfileId: "scratch"`. Launch and follow-up use independent UUID `Idempotency-Key` values, reused for unchanged retries. Edits can start another run. No automatic command resubmission. Cancel sends an empty POST with **`X-Relay-Run-Id: <confirmed run UUID>`**, no idempotency key. The server must atomically reject a stale run ID; the local check alone cannot close the race.
+- The list refreshes in the foreground every 15 seconds and shows the last in-memory snapshot when disconnected. Counts cover the first 50 agents only. Forms and pending keys survive rotation, not process death. Follow-up drafts and retries are scoped to the open detail. Check host history before reissuing a request of uncertain outcome after leaving or restarting.
+- Detail fetches the agent snapshot, replays `/agents/{id}/events?after=N` as needed and opens `/events?agentId=…&after=N` over WSS without a subscription message. Only contiguous applied sequences advance the cursor, not `latestSeq`. Duplicates are ignored; gaps, overflow and disconnects trigger resync with backoff and jitter. Foreground return reconnects; reopening detail starts at zero. Authentication failures require manual retry or new credentials.
+- No on-disk event cache. The timeline retains 250 entries, limits displayed text per entry to 32,768 characters, and replaces streamed deltas with completed text. REST responses are limited to 4 MiB; WS text frames over 512 Ki characters are rejected after receipt. Requires replayable history from sequence 1; no pruned-history reset protocol in this phase.
+
+## Checks
+
+JVM fixtures intercept requests without network I/O and cover origin/auth policy, v1 routes and bodies, UUID retries, cancel headers, prompt limits, safe errors, event ordering, delta replacement and run gating. Compose device tests use deterministic data for launch validation, stop confirmation and settlement. `PreviewAgents` uses fixture data only.
+
+For a device smoke test, use a **mock** host first: verify bad credentials fail, launch two scratch sessions, rotate and background the phone during output, then reopen and check for missing or duplicated text. Confirm follow-up reaches only the selected settled session. Dismiss Stop once, then confirm it; verify the server rejects stale run IDs and the UI reflects the actual outcome. Check token persistence after app restart and clearing via Settings. A real Pi smoke test is separate and requires operator approval.

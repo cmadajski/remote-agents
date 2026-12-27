@@ -1,2 +1,35 @@
-# remote-agents
-Trigger desktop agents from an Andriod phone interface.
+# Relay
+
+Private, single-user Android client and Fedora supervisor for Pi agents. **Scratch milestone, not for real repositories.** Agents live on the host; closing the phone doesn't cancel them. The daemon defaults to a deterministic mock and only listens on `127.0.0.1:8080`.
+
+## Local quickstart
+
+Linux, Node **24.18+ (24.x)** and `/usr/bin/git`. No Android tooling, provider credentials, Pi installation or Tailscale required for the default tests.
+
+```sh
+cd server
+npm ci --ignore-scripts
+npm run check
+npm test
+# Optional: Pi 1.9.0 against a temporary loopback model, never a live provider
+RELAY_TEST_PI="$(command -v pi)" npm run test:pi
+```
+
+To try the mock API in a private terminal:
+
+```sh
+cd server  # from the repository root
+export RELAY_ADAPTER=mock RELAY_STATE_DIR="$PWD/.relay"
+node src/token.ts  # first setup only; displays a new bearer token once
+npm start
+```
+
+Use the [local walkthrough](docs/runbook.md) to launch and replay a task. Stop with Ctrl+C. Rerunning the token command rotates access on the next start. Keep `.relay/` private and outside any shared checkout.
+
+## What's here
+
+- [Server](server/): authenticated project/model catalog, idempotent launch and follow-up, two workers plus bounded queue, cancellation, SQLite history, ordered WebSocket replay and interruption recovery.
+- [Android](android/README.md): HTTPS setup, Keystore-protected token, dark Compose list, launch and agent detail. Requires JDK 17 and SDK 36. **APK and on-device acceptance still pending.**
+- [Protocol](docs/api.md) · [Pi decision](docs/adr/0001-agent-backend.md) · [Security boundary](docs/security.md) · [Operator runbook](docs/runbook.md).
+
+Real Pi mode requires the dedicated `relay` account and explicit model choices. It can only use the bundled fixture reader. No personal repo registration, shell, writes, worktrees, approval dialogs, interrupted-run resumption, merge or notifications. Production sandboxing, tailnet deployment and operator-approved live inference are separate, unverified steps.

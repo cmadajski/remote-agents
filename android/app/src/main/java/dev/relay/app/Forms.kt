@@ -1,0 +1,123 @@
+package dev.relay.app
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun Settings(
+    savedOrigin: String?, busy: Boolean, error: String?, connect: (String, String) -> Unit,
+    forget: () -> Unit, back: () -> Unit,
+) {
+    var host by remember(savedOrigin) { mutableStateOf(savedOrigin.orEmpty()) }
+    // No rememberSaveable, SavedStateHandle, autofilled previous secret or URL credentials.
+    val secret = remember(savedOrigin, host) { TextFieldState() }
+    val validHost = parseOrigin(host) != null
+    Header(if (savedOrigin == null) "Connect Relay" else "Settings", if (savedOrigin != null) back else null)
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text("Private host", style = MaterialTheme.typography.titleMedium)
+        Caption("Enter the trusted HTTPS origin only. No API path, credentials, query or fragment. Check the hostname before sending your token.")
+        OutlinedTextField(
+            host, { host = it }, Modifier.fillMaxWidth(), enabled = !busy, singleLine = true,
+            label = { Text("HTTPS origin") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            isError = host.isNotEmpty() && !validHost,
+        )
+        OutlinedSecureTextField(
+            state = secret, modifier = Modifier.fillMaxWidth(), enabled = !busy,
+            label = { Text("Relay token") }, textObfuscationMode = TextObfuscationMode.Hidden,
+        )
+        Caption("Use your Relay access token, not a provider key. A successful health check saves the connection with Android Keystore encryption.")
+        if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
+        Button(
+            onClick = { connect(host, secret.text.toString()) }, modifier = Modifier.fillMaxWidth(),
+            enabled = !busy && validHost && validToken(secret.text.toString()),
+        ) { Text(if (busy) "Working…" else "Test & save") }
+        if (savedOrigin != null || error != null) {
+            HorizontalDivider()
+            if (savedOrigin != null) Text("Saved: $savedOrigin", fontFamily = FontFamily.Monospace)
+            Caption("Forgetting removes the local connection and drafts. It does not stop agents or revoke access on the host.")
+            OutlinedButton(onClick = forget, enabled = !busy) {
+                Text("Forget connection", color = MaterialTheme.colorScheme.error)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Selector(label: String, options: List<Pair<String, String>>, selected: String, enabled: Boolean, select: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Column {
+        Caption(label)
+        Box {
+            OutlinedButton(
+                onClick = { expanded = true }, enabled = enabled && options.isNotEmpty(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp), shape = MaterialTheme.shapes.small,
+            ) {
+                Text(options.find { it.first == selected }?.second ?: "Choose ${label.lowercase()}", Modifier.weight(1f))
+                Text("▾")
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                options.forEach { (id, name) ->
+                    DropdownMenuItem(text = { Column { Text(name); if (id != name) Caption(id) } }, onClick = {
+                        select(id)
+                        expanded = false
+                    })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun Prompt(label: String, value: String, enabled: Boolean, change: (String) -> Unit, minLines: Int) {
+    OutlinedTextField(
+        value, change, Modifier.fillMaxWidth(), enabled = enabled, label = { Text(label) },
+        minLines = minLines, maxLines = minLines + 3, isError = value.length > MAX_PROMPT,
+        supportingText = { Text("${value.length} / $MAX_PROMPT") },
+    )
+}
+
+@Composable
+fun NewAgent(
+    dashboard: Dashboard, origin: String, online: Boolean, connection: String, draft: Launch,
+    busy: Boolean, retry: Boolean, error: String?, edit: (Launch) -> Unit, launch: () -> Unit,
+    refresh: () -> Unit, back: () -> Unit,
+) {
+    Header("New agent", back)
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Connection(connection, online, refresh)
+        Text(origin, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium)
+        Caption("${dashboard.health?.label.orEmpty()} · Throwaway scratch only. No writable project workspace.", color = Attention)
+        if (online && (dashboard.projects.isEmpty() || dashboard.models.isEmpty())) {
+            Text("The host must offer a scratch project and a model.")
+        }
+        Selector("Project", dashboard.projects.map { it.id to it.name }, draft.projectId, !busy) {
+            edit(draft.copy(projectId = it))
+        }
+        Selector("Model", dashboard.models.map { it.id to it.name }, draft.modelId, !busy) {
+            edit(draft.copy(modelId = it))
+        }
+        Prompt("Prompt", draft.prompt, !busy, { edit(draft.copy(prompt = it)) }, minLines = 4)
+        if (dashboard.health?.adapter == "pi") {
+            Caption("Prompts may leave the host and incur provider charges. Do not include secrets.")
+        }
+        if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
+        if (retry) Caption("Retry reuses the same request key. Editing the request starts a different task.")
+        Button(onClick = launch, enabled = online && !busy && dashboard.accepts(draft),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Text(when { busy -> "Launching…"; retry -> "Retry launch"; else -> "Launch agent" })
+        }
+    }
+}

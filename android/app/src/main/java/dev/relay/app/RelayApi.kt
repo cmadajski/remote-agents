@@ -1,0 +1,174 @@
+package dev.relay.app
+
+import java.io.IOException
+import java.net.URI
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import okhttp3.ConnectionSpec
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+
+private val originPattern = Regex("""https://(?:[a-zA-Z0-9.-]+|\[[a-fA-F0-9:.]+])(?::[0-9]{1,5})?/?""", RegexOption.IGNORE_CASE)
+private val idPattern = Regex("[A-Za-z0-9._~-]+")
+
+// Check the input *before* URL normalization (including dot and backslash handling).
+fun parseOrigin(value: String): HttpUrl? {
+    if (!originPattern.matches(value) || runCatching { URI(value).host }.getOrNull() == null) return null
+    return value.toHttpUrlOrNull()?.takeIf { it.isHttps }
+}
+
+fun validToken(token: String) = token.length in 1..4096 && token.all { it in '!'..'~' }
+
+// Not a data class: the generated toString must never include a credential.
+class Credentials(val origin: HttpUrl, val token: String) {
+    init {
+        require(parseOrigin(origin.toString()) == origin && validToken(token))
+    }
+}
+
+class HttpFailure(val status: Int, val description: String) : IOException() {
+    val authentication get() = status == 401 || status == 403
+}
+
+fun Exception.userMessage(): String = when {
+    this is HttpFailure && authentication -> "Access denied ($status). Check the token and permissions in Settings."
+    this is HttpFailure -> "HTTP $status · $description"
+    this is IOException -> "Connection lost. Check the host, network and TLS certificate."
+    else -> "Invalid or incompatible Relay v1 response."
+}
+
+internal val transport = OkHttpClient.Builder()
+    .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
+    .followRedirects(false)
+    .followSslRedirects(false)
+    .retryOnConnectionFailure(false)
+    .callTimeout(30, TimeUnit.SECONDS)
+    .pingInterval(20, TimeUnit.SECONDS)
+    .build()
+
+private const val MAX_RESPONSE = 4L * 1024 * 1024
+private const val MAX_FRAME = 512 * 1024
+private val jsonType = "application/json; charset=utf-8".toMediaType()
+
+class RelayApi(private val credentials: Credentials, private val client: OkHttpClient = transport) {
+    val origin = credentials.origin.toString().removeSuffix("/")
+    private val base = credentials.origin.newBuilder().addPathSegments("api/v1").build()
+
+    private fun route(path: String) = base.newBuilder().addPathSegments(path).build()
+
+    private fun agentRoute(id: String, suffix: String? = null): HttpUrl {
+        require(idPattern.matches(id) && id != "." && id != "..")
+        val builder = route("agents").newBuilder().addPathSegment(id)
+        if (suffix != null) builder.addPathSegment(suffix)
+        return builder.build()
+    }
+
+    private fun request(url: HttpUrl) = Request.Builder().url(url)
+        .header("Authorization", "Bearer ${credentials.token}")
+        .header("Accept", "application/json")
+
+    private fun post(url: HttpUrl, body: String, key: UUID) = request(url)
+        .header("Idempotency-Key", key.toString()).post(body.toRequestBody(jsonType)).build()
+
+    private suspend inline fun <reified T> execute(request: Request): T = withContext(Dispatchers.IO) {
+        client.newCall(request).execute().use { response ->
+            val body = response.body ?: throw IOException()
+            val source = body.source()
+            if (source.request(MAX_RESPONSE + 1)) throw IOException()
+            val text = source.readUtf8()
+            if (!response.isSuccessful) {
+                val problem = runCatching { wire.decodeFromString<Problem>(text) }.getOrNull()
+                val message = problem?.message?.replace(credentials.token, "[redacted]")?.take(240)
+                throw HttpFailure(response.code, message ?: "Request rejected")
+            }
+            wire.decodeFromString<T>(text)
+        }
+    }
+
+    suspend fun health() = execute<Health>(request(route("health")).build()).also {
+        require(it.version == 1 && it.adapter in setOf("mock", "pi"))
+    }
+
+    suspend fun projects() = execute<Projects>(request(route("projects")).build()).projects
+        .filter { "scratch" in it.executionProfileIds }
+
+    suspend fun models() = execute<Models>(request(route("models")).build()).models
+
+    suspend fun agents(): List<Agent> {
+        val url = route("agents").newBuilder().addQueryParameter("offset", "0")
+            .addQueryParameter("limit", "50").build()
+        return execute<Agents>(request(url).build()).agents
+    }
+
+    suspend fun agent(id: String) = execute<Agent>(request(agentRoute(id)).build()).also { require(it.id == id) }
+
+    suspend fun launch(submission: Submission<Launch>): Agent {
+        require(submission.body.prompt.validPrompt())
+        return execute(post(route("agents"), wire.encodeToString(submission.body), submission.key))
+    }
+
+    suspend fun followUp(id: String, submission: Submission<FollowUp>): Agent {
+        require(submission.body.prompt.validPrompt())
+        return execute<Agent>(post(agentRoute(id, "messages"), wire.encodeToString(submission.body), submission.key))
+            .also { require(it.id == id) }
+    }
+
+    suspend fun cancel(id: String, confirmedRun: String): Agent {
+        require(UUID.fromString(confirmedRun).toString().equals(confirmedRun, ignoreCase = true))
+        val stop = request(agentRoute(id, "cancel"))
+            .header("X-Relay-Run-Id", confirmedRun)
+            .post(ByteArray(0).toRequestBody()).build()
+        return execute<Agent>(stop).also { require(it.id == id) }
+    }
+
+    suspend fun events(id: String, after: Long): EventPage {
+        val url = agentRoute(id, "events").newBuilder().addQueryParameter("after", after.toString()).build()
+        return execute(request(url).build())
+    }
+
+    // OkHttp upgrades this HTTPS request to WSS. The first (null) item means handshake accepted.
+    internal fun streamRequest(id: String, after: Long) = request(route("events").newBuilder()
+        .addQueryParameter("agentId", id).addQueryParameter("after", after.toString()).build()).build()
+
+    fun stream(id: String, after: Long): Flow<Event?> = callbackFlow<String?> {
+        val socket = client.newWebSocket(streamRequest(id, after), object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                trySend(null)
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                // Overflow is a disconnect, not a dropped event. Resume at the last applied seq.
+                if (text.length > MAX_FRAME || !trySend(text).isSuccess) close(IOException())
+            }
+
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                close(IOException())
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                close(IOException())
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                close(if (response != null) HttpFailure(response.code, "Stream rejected") else IOException())
+            }
+        })
+        awaitClose { socket.cancel() }
+    }.map { raw -> raw?.let { wire.decodeFromString<Event>(it) } }.flowOn(Dispatchers.IO)
+}
