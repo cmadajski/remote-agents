@@ -3,9 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 action=${2:---preview}
-if [[ $EUID == 0 || $# -lt 1 || ($# -gt 2 && ($# != 4 || ${3:-} != --ollama)) ||
-      ($action != --preview && $action != --start) ]]; then
-  echo 'Usage (as operator): deploy/pi-smoke.sh STAGE [--preview|--start] [--ollama MODEL:TAG]' >&2
+if [[ $EUID == 0 || $# -lt 1 || ($action != --preview && $action != --start) ||
+      ($# -gt 2 && ! ($# == 3 && $3 == --qwen-pair) && ! ($# == 4 && $3 == --ollama)) ]]; then
+  echo 'Usage (as operator): deploy/pi-smoke.sh STAGE [--preview|--start] [--ollama MODEL:TAG|--qwen-pair]' >&2
   exit 1
 fi
 stage=$(realpath -e -- "$1")
@@ -18,12 +18,20 @@ if [[ ${stage%/*} != "$PWD/.relay/releases" || ! -x $stage/runtime/node_modules/
   exit 1
 fi
 mode=(-E RELAY_ADAPTER=pi-fixture)
-if [[ $# == 4 ]]; then
-  if [[ ! -f $stage/deploy/ollama.mts || ! $4 =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$ ]]; then
-    echo 'Use a current release and a single exact local Ollama model:tag.' >&2
+if [[ $# -gt 2 ]]; then
+  if [[ ! -f $stage/deploy/ollama.mts ]]; then
+    echo 'Stage a release with Ollama support first.' >&2
     exit 1
   fi
-  mode=(-E RELAY_ADAPTER=pi -E "RELAY_MODELS=ollama/$4" -E RELAY_CONCURRENCY=1)
+  if [[ $3 == --qwen-pair ]]; then
+    models=ollama/qwen3.5:4b,ollama/qwen3.5:9b
+  elif [[ $4 =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$ ]]; then
+    models=ollama/$4
+  else
+    echo 'Expected an exact local Ollama model:tag.' >&2
+    exit 1
+  fi
+  mode=(-E RELAY_ADAPTER=pi -E "RELAY_MODELS=$models" -E RELAY_CONCURRENCY=1)
 fi
 # Fedora denies init_t reads of user_home_t. Give systemd a short-lived, private
 # copy in the operator's runtime directory, never the bearer token or mock DB.

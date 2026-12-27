@@ -1,6 +1,6 @@
 # Operator runbook
 
-Development needs only the [local quickstart](../README.md). Staging is unprivileged. **Systemd startup, tailnet exposure and live inference each require explicit operator approval.** The transient scripted unit was tested on Fedora with the Pixel. Live model inference and the persistent installation remain separate checks. The daemon does not install anything or configure Tailscale.
+Development needs only the [local quickstart](../README.md). Staging is unprivileged. **Systemd startup, tailnet exposure and live inference each require explicit operator approval.** Both scripted Pi and local Llama 3.1 were tested with the transient unit on Fedora and the Pixel. The persistent installation has not been tested. The daemon does not install anything or configure Tailscale.
 
 ## Local exercise
 
@@ -88,8 +88,8 @@ pid=$(systemctl show -p MainPID --value relay-pi-smoke.service)
 
 **Separate opt-in for a real model.** Start only after approving the local model and workstation load. This uses the same 90-minute transient unit, private mock verifier and scratch-only tool as the scripted test. No model downloads, provider sign-in, persistent setup or change to Ollama. The server and model must already be installed and trusted. Ollama consumes resources **outside** the Relay cgroup. Check available RAM/GPU capacity and that port 11434 belongs to the intended local service. Never point this test at a remote or shared proxy.
 
-1. Use a new stage containing `deploy/ollama.mts`. Pick one exact installed, non-thinking, tool-capable local `model:tag`. Preview with `deploy/pi-smoke.sh "$stage" --preview --ollama llama3.1:latest`. Omitting `--ollama` still selects the scripted model. Finish outstanding work, stop the prior gate and stop the prior transient unit; switching discards its temporary sessions.
-2. With explicit approval, run this example from the repo root. The launcher checks `/api/tags` and `/api/show` at `127.0.0.1:11434` before allowing launches. Missing, remote-marked, thinking-capable or tool-less models fail closed. No prompt is generated at startup.
+1. Use a fresh [stage](#stage-a-release-without-installing-it). Choose one exact installed tool-capable local `model:tag` or the explicit Qwen pair below. Preview with `deploy/pi-smoke.sh "$stage" --preview --ollama llama3.1:latest`. Without a model flag the default is scripted Pi. Finish outstanding work, stop the prior gate and stop the prior transient unit; switching discards its temporary sessions.
+2. With explicit approval, run this example from the repo root. The launcher checks `/api/tags` and `/api/show` at `127.0.0.1:11434` before allowing launches. Missing, remote-marked, unverified thinking-capable or tool-less models fail closed. No prompt is generated at startup.
 
 ```bash
 deploy/pi-smoke.sh "$stage" --start --ollama llama3.1:latest
@@ -99,7 +99,20 @@ pid=$(systemctl show -p MainPID --value relay-pi-smoke.service)
 ```
 
 3. With forwarding approval, start [the same phone gate](#temporary-http-over-tailscale) against the **new** PID. On New agent check the only model is `ollama/llama3.1:latest`. Launch `Use fixture_read exactly once. Which station follows River? Answer with just the name.` Verify the tool succeeds and the model answers `Summit`. Do not count the answer alone as a successful tool call. Follow up with `Which station came first?` Expect `Orchard`. `/wait` is not a live-model command. A second launch queues behind the first.
-4. Stop the gate first, then `sudo systemctl stop relay-pi-smoke.service` and verify as for the scripted test. This does not unload Ollama models or stop the operator's Ollama service. For rollback start the scripted variant without `--ollama` and reconnect only with operator approval.
+4. Stop the gate first, then `sudo systemctl stop relay-pi-smoke.service` and verify as for the scripted test. This does not unload Ollama models or stop the operator's Ollama service. For rollback start the scripted variant without model flags and reconnect only with operator approval.
+
+### Qwen 3.5 model selection
+
+On Ollama **0.33.3**, use `--ollama qwen3.5:4b` or `--ollama qwen3.5:9b` for one model, or use this instead of the Llama start command to enable both:
+
+```bash
+deploy/pi-smoke.sh "$stage" --preview --qwen-pair
+deploy/pi-smoke.sh "$stage" --start --qwen-pair
+```
+
+Both exact local tags must be present for the pair. No fallback, automatic download or thinking mode. The model picker in **New agent** sets the model for that session, not the whole host. Start a separate agent to compare models. Run the same tool and follow-up check above for each. The service still runs only one worker at a time, and the generic Pi provider warning still appears in Android.
+
+Before changing the Ollama version, retest the [thinking-off setting](security.md) with an isolated scratch session. On this host both Q4_K_M models called `fixture_read` once, answered Summit and followed up with Orchard without another read. The native Pi JSONL assistant messages contained no thinking blocks in those checks. Only the fixed scratch prompts were tested. Downloaded models outlive Relay; if the separately downloaded 9B is no longer wanted, stop runs using it, verify no other clients rely on it, then the operator can run `ollama rm qwen3.5:9b` on the local host. Leave the prior 4B installation in place.
 
 ## Optional dedicated service — operator only
 
