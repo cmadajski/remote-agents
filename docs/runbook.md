@@ -1,6 +1,6 @@
 # Operator runbook
 
-Development needs only the [local quickstart](../README.md). Staging is unprivileged. **Systemd startup, tailnet exposure and live inference each require explicit operator approval.** Both scripted Pi and local Llama 3.1 were tested with the transient unit on Fedora and the Pixel. The persistent installation has not been tested. The daemon does not install anything or configure Tailscale.
+Development needs only the [local quickstart](../README.md). Staging is unprivileged. **Systemd startup, tailnet exposure and live inference each require explicit operator approval.** The operator confirmed the transient unit on Fedora and the Pixel with scripted Pi, local Llama 3.1 and the Qwen 3.5 pair configuration. Parallel sessions and independent cancellation were tested with scripted Pi; the live Ollama unit uses one worker. The persistent installation has not been tested. The daemon does not install anything or configure Tailscale.
 
 ## Local exercise
 
