@@ -28,7 +28,7 @@ class RelayApiTest {
         }.build(),
     )
 
-    @Test fun strictlyHttpsOrigins() {
+    @Test fun httpsWithOnlyAnExactOptInException() {
         listOf(origin, "https://example.invalid/", "https://[::1]:8080", "https://127.0.0.1").forEach {
             assertNotNull(it, parseOrigin(it))
         }
@@ -36,6 +36,23 @@ class RelayApiTest {
             "https://host?", "https://host:0", "https://host:70000", "https://host@other", "https://@host",
             "https://host\\other", "https://host%2fevil", "https:///host", "https://host\n").forEach {
             assertNull(it, parseOrigin(it))
+        }
+        listOf("http://example.invalid:8787", "http://192.168.1.2:8787", "http://127.0.0.1:8787",
+            "http://100.63.0.1:8787", "http://100.128.0.1:8787", "http://host.ts.net:8787").forEach {
+            assertNull(it, parseOrigin(it))
+        }
+        val host = tailnetOrigin
+        if (host == null) {
+            assertNull(parseOrigin("http://100.90.10.2:8787"))
+        } else {
+            assertEquals(host + "/", parseOrigin(host).toString())
+            assertEquals(parseOrigin(host), parseOrigin("$host/"))
+            listOf("$host//", "$host/api/v1", "$host/..", "$host?x", "$host#x", "$host@elsewhere",
+                host.replace(":8787", ":80"), host.replace("http://", "http://name@"),
+                host.replace("http://", "ws://")).forEach { assertNull(it, parseOrigin(it)) }
+            for (ip in listOf("100.86.1.2", "100.86.1.3").filterNot { it == BuildConfig.TAILNET_IP }) {
+                assertNull(parseOrigin("http://$ip:8787"))
+            }
         }
         assertFalse(validToken("test\r\nInjected: true"))
         assertFalse(validToken(""))

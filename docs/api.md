@@ -2,7 +2,7 @@
 
 [OpenAPI](../shared/protocol/openapi.yaml) · [event schema](../shared/protocol/event.schema.json)
 
-All routes under `/api/v1`, including the WebSocket upgrade, require `Authorization: Bearer <Relay token>` over HTTPS/WSS outside loopback. The daemon is not a general Pi RPC tunnel. No credentials in URLs. Errors are `{code,message}`. Health reports the selected adapter, not provider login status. Project and model lists are host allowlists.
+All routes under `/api/v1`, including the WebSocket upgrade, require `Authorization: Bearer <Relay token>` over HTTPS/WSS outside loopback, except for the [opt-in HTTP/WS debug tunnel](runbook.md#temporary-http-over-tailscale). The daemon is not a general Pi RPC tunnel. No credentials in URLs. Errors are `{code,message}`. Health reports the selected adapter, not provider login status. Project and model lists are host allowlists.
 
 ## Commands
 

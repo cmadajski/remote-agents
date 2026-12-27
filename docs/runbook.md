@@ -30,6 +30,28 @@ unset token
 
 The mock responds in ~4s. Special mock-only prompts: `/wait` (stop manually), `/error`, `/exit` (interrupted), `/input` (unsupported, fails closed). Restart with the same state and token to inspect history. Nonterminal runs including queued ones become interrupted, not automatically retried. A second daemon cannot reconcile an active database. No real repositories are involved.
 
+## Temporary HTTP over Tailscale
+
+No MagicDNS or HTTPS certificates required. For the [personal debug APK](../android/README.md#optional-http-debug-build) only. The daemon still binds **only** `127.0.0.1:8080`. Tailscale Serve forwards tailnet TCP 8787 to it; both HTTP and WebSocket upgrades use the same tunnel. TCP forwarding avoids HTTP virtual-host routing when using a numeric IP. This is not Funnel.
+
+1. Confirm Tailscale is active on the workstation and phone, Relay is not excluded from its VPN, and the prefilled IP matches `tailscale ip -4`. Review the [risks](security.md). Check grants/ACLs: only the trusted phone should reach this workstation on **TCP 8787**. Narrow grants do not override broader existing allows. Inspect `tailscale serve status` and `ss -ltn 'sport = :8787 or sport = :8080'`; do not displace another service.
+2. In a private terminal from the repository root, after installing server dependencies, start the mock with its own state. The token is displayed on first setup; transfer it directly to the phone, not via chat or a URL.
+
+```bash
+cd server
+export RELAY_ADAPTER=mock RELAY_STATE_DIR="$PWD/.relay/mock"
+if [ ! -f "$RELAY_STATE_DIR/token.sha256" ]; then node src/token.ts; fi
+node src/main.ts
+```
+
+3. Confirm unauthenticated `curl -s -o /dev/null -w '%{http_code}\\n' http://127.0.0.1:8080/api/v1/health` returns 401 and verify authenticated mock health as above. **Only after approval**, in a second terminal run this foreground mapping (syntax for Tailscale 1.106.6):
+
+```bash
+tailscale serve --tcp=8787 tcp://127.0.0.1:8080
+```
+
+4. On the Pixel use the prefilled `http://<workstation Tailscale IPv4>:8787` and token. Tap **Test & save**, confirm Mock, launch a task, disconnect and reopen to verify replay. Verify an unauthorized device cannot connect. Stop **Serve first** with Ctrl+C in the second terminal, verify `tailscale serve status`, then stop Node with Ctrl+C. If a mapping you created remains, remove just that listener with `tailscale serve --tcp=8787 off`. Never use `serve reset` to clean up one port. Rebuild without the property to return to HTTPS-only.
+
 ## Optional dedicated service — operator only
 
 1. Inspect [security constraints](security.md) and [the example unit](../deploy/relay.service.example). Review the code, lockfile and resources. Use a host with `/usr/bin/git` and operator-provisioned Node **24.18+ 24.x** at `/opt/relay/node/bin/node` or `/usr/bin/node`, not a personal home or version-manager path. The unit uses `ProtectHome=yes`. Ensure `/opt/relay` is root controlled, the service account is new and has no sudo, keys, privileged groups or access to personal checkouts. Check SELinux labels/policy; don't disable enforcement. The following example assumes a fresh setup and no existing service or conflicting port.

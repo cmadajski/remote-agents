@@ -29,7 +29,7 @@ Use the [local walkthrough](docs/runbook.md) to launch and replay a task. Stop w
 ## What's here
 
 - [Server](server/): authenticated project/model catalog, idempotent launch and follow-up, two workers plus bounded queue, cancellation, SQLite history, ordered WebSocket replay and interruption recovery.
-- [Android](android/README.md): HTTPS setup, Keystore-protected token, dark Compose list, launch and agent detail. Requires JDK 17 and SDK 36. The debug APK launched on API 37 and both Compose fixture tests passed. Phone-to-host HTTPS and WebSocket acceptance is still pending.
+- [Android](android/README.md): HTTPS by default, Keystore-protected token, dark Compose list, launch and agent detail. Requires JDK 17 and SDK 36. For a personal debug build without certificates, see [HTTP over Tailscale](docs/runbook.md#temporary-http-over-tailscale). Compose and VPN binding checks passed on API 37; the phone-to-host workflow is still pending.
 - [Protocol](docs/api.md) · [Pi decision](docs/adr/0001-agent-backend.md) · [Security boundary](docs/security.md) · [Operator runbook](docs/runbook.md).
 
 Real Pi mode requires the dedicated `relay` account and explicit model choices. It can only use the bundled fixture reader. No personal repo registration, shell, writes, worktrees, approval dialogs, interrupted-run resumption, merge or notifications. Production sandboxing, tailnet deployment and operator-approved live inference are separate, unverified steps.

@@ -27,8 +27,11 @@ import okio.ByteString
 private val originPattern = Regex("""https://(?:[a-zA-Z0-9.-]+|\[[a-fA-F0-9:.]+])(?::[0-9]{1,5})?/?""", RegexOption.IGNORE_CASE)
 private val idPattern = Regex("[A-Za-z0-9._~-]+")
 
+internal val tailnetOrigin = BuildConfig.TAILNET_IP.takeIf { it.isNotEmpty() }?.let { "http://$it:8787" }
+
 // Check the input *before* URL normalization (including dot and backslash handling).
 fun parseOrigin(value: String): HttpUrl? {
+    if (value.removeSuffix("/") == tailnetOrigin) return value.toHttpUrlOrNull()
     if (!originPattern.matches(value) || runCatching { URI(value).host }.getOrNull() == null) return null
     return value.toHttpUrlOrNull()?.takeIf { it.isHttps }
 }
@@ -42,6 +45,8 @@ class Credentials(val origin: HttpUrl, val token: String) {
     }
 }
 
+internal class TailnetUnavailable : IOException()
+
 class HttpFailure(val status: Int, val description: String) : IOException() {
     val authentication get() = status == 401 || status == 403
 }
@@ -49,7 +54,8 @@ class HttpFailure(val status: Int, val description: String) : IOException() {
 fun Exception.userMessage(): String = when {
     this is HttpFailure && authentication -> "Access denied ($status). Check the token and permissions in Settings."
     this is HttpFailure -> "HTTP $status · $description"
-    this is IOException -> "Connection lost. Check the host, network and TLS certificate."
+    this is TailnetUnavailable -> "Tailscale VPN route unavailable. Connect Tailscale and allow Relay to use it."
+    this is IOException -> "Connection lost. Check the host, network and connection settings."
     else -> "Invalid or incompatible Relay v1 response."
 }
 
@@ -66,7 +72,9 @@ private const val MAX_RESPONSE = 4L * 1024 * 1024
 private const val MAX_FRAME = 512 * 1024
 private val jsonType = "application/json; charset=utf-8".toMediaType()
 
-class RelayApi(private val credentials: Credentials, private val client: OkHttpClient = transport) {
+class RelayApi internal constructor(private val credentials: Credentials, private val client: () -> OkHttpClient) {
+    internal constructor(credentials: Credentials, client: OkHttpClient) : this(credentials, { client })
+
     val origin = credentials.origin.toString().removeSuffix("/")
     private val base = credentials.origin.newBuilder().addPathSegments("api/v1").build()
 
@@ -87,7 +95,7 @@ class RelayApi(private val credentials: Credentials, private val client: OkHttpC
         .header("Idempotency-Key", key.toString()).post(body.toRequestBody(jsonType)).build()
 
     private suspend inline fun <reified T> execute(request: Request): T = withContext(Dispatchers.IO) {
-        client.newCall(request).execute().use { response ->
+        client().newCall(request).execute().use { response ->
             val body = response.body ?: throw IOException()
             val source = body.source()
             if (source.request(MAX_RESPONSE + 1)) throw IOException()
@@ -142,12 +150,12 @@ class RelayApi(private val credentials: Credentials, private val client: OkHttpC
         return execute(request(url).build())
     }
 
-    // OkHttp upgrades this HTTPS request to WSS. The first (null) item means handshake accepted.
+    // OkHttp uses WSS for HTTPS and WS for the pinned HTTP origin. Null means handshake accepted.
     internal fun streamRequest(id: String, after: Long) = request(route("events").newBuilder()
         .addQueryParameter("agentId", id).addQueryParameter("after", after.toString()).build()).build()
 
     fun stream(id: String, after: Long): Flow<Event?> = callbackFlow<String?> {
-        val socket = client.newWebSocket(streamRequest(id, after), object : WebSocketListener() {
+        val socket = client().newWebSocket(streamRequest(id, after), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 trySend(null)
             }

@@ -62,7 +62,7 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch {
             try {
-                api = withContext(Dispatchers.IO) { store.load()?.let { RelayApi(it) } }
+                api = withContext(Dispatchers.IO) { store.load()?.let { deviceApi(application, it) } }
                 navigate(if (api == null) Screen.Settings else Screen.Agents)
             } catch (e: CancellationException) {
                 throw e
@@ -194,7 +194,7 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
 
     fun connect(origin: String, token: String) = command {
         val credentials = Credentials(requireNotNull(parseOrigin(origin)), token)
-        val candidate = RelayApi(credentials)
+        val candidate = deviceApi(getApplication(), credentials)
         candidate.health() // Authenticate before replacing the known connection.
         try {
             withContext(Dispatchers.IO) { store.save(credentials) }

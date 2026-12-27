@@ -5,6 +5,42 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+// A personal debug build may allow one literal Tailscale IPv4. No endpoint in source control.
+val relayIp = providers.gradleProperty("relayTailnetIp").orNull ?: ""
+if (relayIp.isNotEmpty()) {
+    val parts = relayIp.split('.').mapNotNull(String::toIntOrNull)
+    require(parts.size == 4 && parts.joinToString(".") == relayIp && parts[0] == 100 &&
+        parts[1] in 64..127 && parts.all { it in 0..255 } && relayIp != "100.100.100.100") {
+        "relayTailnetIp must be the workstation's literal Tailscale IPv4 (100.64.0.0/10)"
+    }
+}
+
+abstract class GenerateDebugNetworkPolicy : DefaultTask() {
+    @get:Input abstract val ip: Property<String>
+    @get:OutputDirectory abstract val resources: DirectoryProperty
+
+    @TaskAction fun generate() {
+        val host = ip.get()
+        val exception = if (host.isEmpty()) "" else """
+            <domain-config cleartextTrafficPermitted="true">
+                <domain includeSubdomains="false">$host</domain>
+            </domain-config>"""
+        val file = resources.file("xml/relay_network_policy.xml").get().asFile
+        file.parentFile.mkdirs()
+        file.writeText("""<network-security-config>
+            <base-config cleartextTrafficPermitted="false"/>$exception
+        </network-security-config>""")
+    }
+}
+
+androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
+    val policy = tasks.register<GenerateDebugNetworkPolicy>("generateRelayNetworkPolicy") {
+        ip.set(relayIp)
+        resources.set(layout.buildDirectory.dir("generated/relayNetworkPolicy"))
+    }
+    variant.sources.res?.addGeneratedSourceDirectory(policy, GenerateDebugNetworkPolicy::resources)
+}
+
 android {
     namespace = "dev.relay.app"
     compileSdk = 36
@@ -19,7 +55,11 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
+    buildTypes {
+        debug { buildConfigField("String", "TAILNET_IP", "\"$relayIp\"") }
+        release { buildConfigField("String", "TAILNET_IP", "\"\"") }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

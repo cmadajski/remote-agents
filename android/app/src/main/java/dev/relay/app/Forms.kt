@@ -19,7 +19,7 @@ fun Settings(
     savedOrigin: String?, busy: Boolean, error: String?, connect: (String, String) -> Unit,
     forget: () -> Unit, back: () -> Unit,
 ) {
-    var host by remember(savedOrigin) { mutableStateOf(savedOrigin.orEmpty()) }
+    var host by remember(savedOrigin) { mutableStateOf(savedOrigin ?: tailnetOrigin.orEmpty()) }
     // No rememberSaveable, SavedStateHandle, autofilled previous secret or URL credentials.
     val secret = remember(savedOrigin, host) { TextFieldState() }
     val validHost = parseOrigin(host) != null
@@ -27,10 +27,13 @@ fun Settings(
     Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("Private host", style = MaterialTheme.typography.titleMedium)
-        Caption("Enter the trusted HTTPS origin only. No API path, credentials, query or fragment. Check the hostname before sending your token.")
+        Caption("Enter a trusted HTTPS origin only, without an API path or credentials.")
+        if (tailnetOrigin != null) {
+            Caption("This build also allows $tailnetOrigin via Tailscale only. HTTP has no TLS. Verify the IP and keep Tailscale connected.", color = Attention)
+        }
         OutlinedTextField(
             host, { host = it }, Modifier.fillMaxWidth(), enabled = !busy, singleLine = true,
-            label = { Text("HTTPS origin") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            label = { Text("Host origin") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
             isError = host.isNotEmpty() && !validHost,
         )
         OutlinedSecureTextField(
