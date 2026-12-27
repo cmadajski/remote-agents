@@ -11,7 +11,8 @@
     "start": "node src/main.ts",
     "check": "tsc --noEmit",
     "test": "node --test test/*.test.ts",
-    "test:pi": "node --test test/pi-local.ts"
+    "test:pi": "node --test test/pi-local.ts",
+    "test:sandbox": "node test/sandbox-local.ts"
   },
   "dependencies": {
     "@fastify/rate-limit": "11.3.1",

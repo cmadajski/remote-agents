@@ -1,10 +1,10 @@
 # Relay — Phase 2 handoff
 
-**Prepared 2026-12-27 · Start here in a fresh session.** Phase 1 works on a disposable fixture. Phase 2 is design only. The next deliverable is a **rootless Podman feasibility test**, not access to the owner's projects.
+**Updated 2026-12-27 · Start here in a fresh session.** Phase 1 works on a disposable fixture. [Phase 2A inspection and offline probe tests](docs/sandbox-probe.md) are done. **Real rootless Podman integration is blocked**: no approved local image found. No Podman runtime was initialized for the probe. Do not start 2B yet.
 
 ## Suggested first prompt
 
-> Read `PHASE-2-HANDOFF.md` and the referenced design and safety docs. Start Phase 2A only: inspect the Fedora/rootless Podman prerequisites and existing Relay boundaries, then build and test an opt-in, disposable sandbox proof where authorized. Preserve the working scratch path. Report actual checks, blockers, rollback and any permissions needed. Do not use the owner's project checkouts, real credentials, live inference, container networking or GitHub.
+> Read `PHASE-2-HANDOFF.md`, `docs/sandbox-probe.md` and the referenced design and safety docs. Continue Phase 2A only: confirm approval for rootless runtime initialization and a specific local Python image before running the disposable probe. Ask separately before acquiring an image. Preserve the working scratch path. Report actual checks, blockers, rollback and any permissions needed. Do not use the owner's project checkouts, real credentials, live inference, container networking or GitHub.
 
 ## Context and decisions
 
@@ -47,6 +47,7 @@ Keep later work (History, Host metrics, notifications, input/approval UX, QR pai
 
 ## Code map and regression checks
 
+- 2A only: `server/src/sandbox.ts`, `server/sandbox-worker.py`, `server/test/{sandbox.test,sandbox-local}.ts`. The six new offline tests bring the backend total to 16. Use the [probe runbook](docs/sandbox-probe.md) for integration prerequisites and cleanup.
 - Server: `server/src/{config,api,supervisor,workspace,rpc}.ts`, `server/fixture-tool.mjs`, `server/src/{store.ts,001.sql}`. Current follow-up route hard-codes `scratch`; persist the authorized profile and workspace per agent before expanding it. Add versioned migrations, not just edits to the initial schema. Preserve the event allowlist and `agent_settled` semantics.
 - Android: `android/app/src/main/java/dev/relay/app/` — `Protocol.kt`, `RelayViewModel.kt` and `Forms.kt` assume scratch. `RelayApi.kt` handles transport; `Timeline.kt` handles replay. Update `shared/protocol/` and contract tests alongside any API change.
 - Deployment: `deploy/stage.sh`, `deploy/pi-smoke.sh`, `deploy/ollama.mts`, `deploy/pixel_serve.py`, `deploy/relay.service.example`. The example persistent service was **not** installed.
@@ -60,6 +61,6 @@ python3 -B -m unittest discover -s deploy
 (cd server && RELAY_TEST_PI="$(command -v pi)" npm run test:pi)
 ```
 
-At handoff the commands above passed type checking, 10 backend tests, 3 gate tests and the real-CLI/scripted-provider integration. The last full stage also passed a second integration against fake Ollama. `deploy/stage.sh` tests committed files, installs locked dependencies into a new stage and uses a private network namespace. **Don't run `server/test/ollama-local.ts` directly on the host**; its fake endpoint uses port 11434 inside that namespace. See the [Android guide](android/README.md) for Gradle checks; this workstation used `JAVA_HOME=$HOME/.local/lib/jvm/temurin-17` and `ANDROID_HOME=$HOME/Android/Sdk`.
+At the Phase 1 handoff the commands above passed type checking, 10 backend tests, 3 gate tests and the real-CLI/scripted-provider integration. The last full stage also passed a second integration against fake Ollama. `deploy/stage.sh` tests committed files, installs locked dependencies into a new stage and uses a private network namespace. **Don't run `server/test/ollama-local.ts` directly on the host**; its fake endpoint uses port 11434 inside that namespace. See the [Android guide](android/README.md) for Gradle checks; this workstation used `JAVA_HOME=$HOME/.local/lib/jvm/temurin-17` and `ANDROID_HOME=$HOME/Android/Sdk`.
 
 **Approval limits:** prior smoke-test consent is not standing permission. Ask before touching real repositories, reading live credentials, using inference or quota, downloading images/models, changing accounts/services/networking, installing on the phone or publishing anything. Never change the existing Pi installation, disable SELinux, put secrets in logs/URLs/arguments/chat, or push this repository without explicit authorization.

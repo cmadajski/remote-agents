@@ -2,6 +2,8 @@
 
 Development needs only the [local quickstart](../README.md). Staging is unprivileged. **Systemd startup, tailnet exposure and live inference each require explicit operator approval.** The operator confirmed the transient unit on Fedora and the Pixel with scripted Pi, local Llama 3.1 and the Qwen 3.5 pair configuration. Parallel sessions and independent cancellation were tested with scripted Pi; the live Ollama unit uses one worker. The persistent installation has not been tested. The daemon does not install anything or configure Tailscale.
 
+For the separate [Phase 2A sandbox probe](sandbox-probe.md), start with offline fixtures. Running real containers needs approval and a pinned local image. Do not run it in the smoke service.
+
 ## Local exercise
 
 With the mock running, use a second private Bash terminal with `curl`, `uuidgen` and `jq`. Keep shell tracing off. Read the Relay token interactively; do not put it on a command line or in a URL.
