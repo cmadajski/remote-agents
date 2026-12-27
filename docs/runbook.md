@@ -1,6 +1,6 @@
 # Operator runbook
 
-Development needs only the [local quickstart](../README.md). The deployment section is **for review, not executed or validated on a live host**. No install or networking changes are performed by the daemon.
+Development needs only the [local quickstart](../README.md). Staging is unprivileged. **Systemd startup, tailnet exposure and live inference each require explicit operator approval.** Neither the transient unit nor the persistent install has been run on this workstation. The daemon does not install anything or configure Tailscale.
 
 ## Local exercise
 
@@ -34,42 +34,72 @@ The mock responds in ~4s. Special mock-only prompts: `/wait` (stop manually), `/
 
 No MagicDNS or HTTPS certificates required. For the [personal debug APK](../android/README.md#optional-http-debug-build) only. The daemon still binds **only** `127.0.0.1:8080`. Tailscale Serve forwards tailnet TCP 8787 to it; both HTTP and WebSocket upgrades use the same tunnel. TCP forwarding avoids HTTP virtual-host routing when using a numeric IP. This is not Funnel.
 
-1. Confirm Tailscale is active on the workstation and phone, Relay is not excluded from its VPN, and the prefilled IP matches `tailscale ip -4`. Review the [risks](security.md). Check grants/ACLs: only the trusted phone should reach this workstation on **TCP 8787**. Narrow grants do not override broader existing allows. Inspect `tailscale serve status` and `ss -ltn 'sport = :8787 or sport = :8080'`; do not displace another service.
+1. Confirm Tailscale is active on the workstation and phone, Relay is not excluded from its VPN, and the prefilled IP matches `tailscale ip -4`. Review the [risks](security.md). Check grants/ACLs: only the trusted phone should reach this workstation on **TCP 8787**. Narrow grants do not override broader existing allows. Inspect `tailscale serve status --json` (including `Foreground`) and `ss -ltn 'sport = :8787 or sport = :8080'`; do not displace another service.
 2. In a private terminal from the repository root, after installing server dependencies, start the mock with its own state. The token is displayed on first setup; transfer it directly to the phone, not via chat or a URL.
 
 ```bash
 cd server
 export RELAY_ADAPTER=mock RELAY_STATE_DIR="$PWD/.relay/mock"
 if [ ! -f "$RELAY_STATE_DIR/token.sha256" ]; then node src/token.ts; fi
-node src/main.ts
+( echo "Backend PID: $BASHPID"; exec node src/main.ts )
 ```
 
-3. Confirm unauthenticated `curl -s -o /dev/null -w '%{http_code}\\n' http://127.0.0.1:8080/api/v1/health` returns 401 and verify authenticated mock health as above. **Only after approval**, in a second terminal run this foreground mapping (syntax for Tailscale 1.106.6):
+3. Confirm unauthenticated `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/api/v1/health` returns 401 and verify authenticated mock health as above. **Only after approval**, in a second terminal from the repository root use the [foreground gate](../deploy/pixel_serve.py) as an unprivileged Tailscale operator (Linux, Python 3.11+, Tailscale 1.106.6). Verify the **phone's** Tailscale IPv4 on the phone; it is not the workstation IP.
 
 ```bash
-tailscale serve --tcp=8787 tcp://127.0.0.1:8080
+read -rp 'Verified Pixel Tailscale IPv4: ' phone
+read -rp 'Relay backend PID: ' pid  # or use the systemd MainPID below
+python3 -B deploy/pixel_serve.py --phone "$phone" --backend-pid "$pid"
 ```
 
-4. On the Pixel use the prefilled `http://<workstation Tailscale IPv4>:8787` and token. Tap **Test & save**, confirm Mock, launch a task, disconnect and reopen to verify replay. Verify an unauthorized device cannot connect. Stop **Serve first** with Ctrl+C in the second terminal, verify `tailscale serve status`, then stop Node with Ctrl+C. If a mapping you created remains, remove just that listener with `tailscale serve --tcp=8787 off`. Never use `serve reset` to clean up one port. Rebuild without the property to return to HTTPS-only.
+Serve prepends PROXY v1 with the tailnet peer address. The loopback gate rejects mismatched peers **before** forwarding HTTP or WebSocket traffic. It checks the unauthenticated 401, watches the supplied PID and ends forwarding on backend exit, terminal hangup, Ctrl+C or after 90 minutes. It does not stop the backend. A broad tailnet allow still permits TCP handshakes, not access to Relay. Do not forward directly to 8080 or enable Funnel. This temporary mitigation does not replace narrow grants for permanent use.
+
+4. On the Pixel use the prefilled `http://<workstation Tailscale IPv4>:8787` and token. Tap **Test & save**, confirm Mock, launch a task, disconnect and reopen to verify replay. Verify an unauthorized device cannot connect. Stop **Serve first** with Ctrl+C in the second terminal, verify `tailscale serve status --json` and `ss -ltn 'sport = :8787'`, then stop Node with Ctrl+C. If a mapping you created remains, remove just that listener with `tailscale serve --tcp=8787 off`. Never use `serve reset` to clean up one port. Rebuild without the property to return to HTTPS-only.
+
+## Stage a release without installing it
+
+Fedora x86-64, `/usr/bin/git`, Node 24.18+ (24.x), npm 12, Python 3.11+, systemd-analyze and Bubblewrap with unprivileged user namespaces. Review `server/` and `deploy/runtime/` lockfiles. From the repository root as a regular user:
+
+```bash
+stage=$(deploy/stage.sh) && printf 'Tested stage: %s\n' "$stage"
+```
+
+[Staging](../deploy/stage.sh) archives only committed `server`, `shared` and `deploy` files and installs locked production dependencies with npm lifecycle scripts disabled. Node 24.18.0 and Pi 1.9.0 come from public packages, not personal installations. The runtime pins protobufjs per Pi and overrides minimatch and semver to patched versions; npm audit doesn't inspect code bundled inside the CLI. Review again before deployment. After npm installation, the static unit check, gate tests and real-CLI test run inside an isolated namespace with loopback only, no home or host credentials and read-only release files. This tests neither systemd startup nor a live model. The resulting directory under ignored `.relay/releases/` is ~362 MiB. Don't modify it while in use. Remove only that specific stage when no longer used.
+
+## Temporary Pixel test with the real Pi CLI
+
+**Optional, operator only, not a live provider.** This path reuses the previously paired development mock's **verifier only**. No account or service is installed permanently. A transient systemd unit allocates a non-root `relay` identity for up to 90 minutes, mounts the tested stage read-only, hides home, requests loopback-only IP access via cgroup BPF and keeps disposable state in `/run/relay-pi-smoke`. Requires systemd dynamic users/NSS, a private `server/.relay/mock/token.sha256` and no existing `relay` user/group. No host secrets, repositories or personal prompts in this test. The trusted operator still owns the stage.
+
+1. Stage as above and inspect `deploy/pi-smoke.sh "$stage"` (preview only). Verify the saved phone pairing is still trusted. Stop any earlier test's **forward first**, then backend; confirm both ports are free. Do not stop unrelated processes.
+2. **After explicit approval**, run from the same operator terminal. The `--start` command invokes sudo for the transient service only. If SELinux, cgroup BPF, account resolution or mount protections fail, stop and investigate; don't loosen them.
+
+```bash
+deploy/pi-smoke.sh "$stage" --start
+systemctl status relay-pi-smoke.service
+sudo journalctl -u relay-pi-smoke.service -n 30
+ss -ltn 'sport = :8080'  # 127.0.0.1 only; check log for pi-fixture
+pid=$(systemctl show -p MainPID --value relay-pi-smoke.service)
+```
+
+3. **With separate forwarding approval**, use the verified phone IP and this `pid` in step 3 of [temporary HTTP](#temporary-http-over-tailscale). Reopen Relay on the Pixel. The mock list will be replaced by a new empty history. Confirm **Pi • scripted test only** (`relay-fixture/stations`) on New agent. A general Pi cost warning can still appear. Launch `Read the stations`, background Relay and return: look for `fixture_read`, one scripted answer ending in Summit and success. A follow-up should show turn 2, a second agent turn 1. Start `/wait A` and `/wait B`, then stop them independently. No prompt is sent to a live model.
+4. Roll back: exit the gate first and verify TCP 8787 is gone, then `sudo systemctl stop relay-pi-smoke.service` if still running. Check port 8080 and `getent passwd relay` again. Stopping or expiry discards **all** transient history and workspaces. Restart the prior manual mock and its approved gate to recover the earlier list. Nothing updates the existing mock verifier, the installed app or your Pi configuration.
 
 ## Optional dedicated service — operator only
 
-1. Inspect [security constraints](security.md) and [the example unit](../deploy/relay.service.example). Review the code, lockfile and resources. Use a host with `/usr/bin/git` and operator-provisioned Node **24.18+ 24.x** at `/opt/relay/node/bin/node` or `/usr/bin/node`, not a personal home or version-manager path. The unit uses `ProtectHome=yes`. Ensure `/opt/relay` is root controlled, the service account is new and has no sudo, keys, privileged groups or access to personal checkouts. Check SELinux labels/policy; don't disable enforcement. The following example assumes a fresh setup and no existing service or conflicting port.
+1. Inspect [security constraints](security.md) and [the example unit](../deploy/relay.service.example). The unit uses `ProtectHome=yes`. Ensure `/opt/relay` is root controlled, the service account is new and has no sudo, keys, privileged groups or access to personal checkouts. Check SELinux labels/policy; don't disable enforcement. The following example assumes a fresh setup and no existing service or conflicting port. Stage as above; stop if staging fails.
 
 ```bash
-# From a reviewed, committed revision as a regular user
 revision=$(git rev-parse HEAD)
-stage=$(mktemp -d)
-git archive HEAD server shared | tar -x -C "$stage"
-(cd "$stage/server" && npm ci --omit=dev --ignore-scripts)
+test -n "$stage" && test -x "$stage/runtime/node_modules/.bin/node" || exit 1
 sudo useradd --system --user-group --home-dir /var/lib/relay --no-create-home --shell /usr/sbin/nologin relay
 sudo install -d -m 0700 -o relay -g relay /var/lib/relay
 sudo install -d -m 0755 /etc/relay "/opt/relay/$revision"
-sudo cp -R "$stage/server" "$stage/shared" "/opt/relay/$revision/"
+sudo cp -R "$stage/server" "$stage/shared" "$stage/runtime" "/opt/relay/$revision/"
 sudo chown -R root:root "/opt/relay/$revision"
 sudo chmod -R u=rwX,go=rX "/opt/relay/$revision"
 sudo ln -sT "/opt/relay/$revision" /opt/relay/current
-sudo install -m 0644 deploy/relay.service.example /etc/systemd/system/relay.service
+sudo install -m 0644 "$stage/relay.service" /etc/systemd/system/relay.service
+sudo restorecon -RF /opt/relay /etc/relay /var/lib/relay /etc/systemd/system/relay.service
 sudo systemd-analyze verify /etc/systemd/system/relay.service
 sudo systemctl daemon-reload
 ```
@@ -77,7 +107,7 @@ sudo systemctl daemon-reload
 2. Generate the credential **once in a private terminal**, not in journald. Transfer only the displayed token privately to the phone. Start in mock mode and verify locally before considering HTTPS.
 
 ```bash
-(cd / && sudo -u relay env -i HOME=/var/lib/relay PATH=/opt/relay/node/bin:/usr/bin \
+(cd / && sudo -u relay env -i HOME=/var/lib/relay PATH=/opt/relay/current/runtime/node_modules/.bin:/usr/bin \
   RELAY_STATE_DIR=/var/lib/relay node /opt/relay/current/server/src/token.ts)
 sudo systemctl enable --now relay.service
 sudo systemctl status relay.service
@@ -85,7 +115,9 @@ sudo journalctl -u relay.service -n 30
 ss -ltn 'sport = :8080'    # expected 127.0.0.1 only
 ```
 
-3. **Only with owner authorization:** inspect existing `tailscale serve status`, MagicDNS, HTTPS certificate setting and grants first. Limit destination TCP 443 to the designated phone/trusted owner devices; confirm an untrusted device is denied. HTTPS certificates can disclose the DNS name via public certificate transparency. Do not displace an existing mapping; the following assumes unused HTTPS port 443 on this node. No Funnel, forwarding, public DNS, firewall or LAN listener is needed.
+To use real Pi with **scripted** responses on the persistent service, stop the forward and service and set only `RELAY_ADAPTER=pi-fixture` in `/etc/relay/relay.env` with `sudoedit`. Do not set `RELAY_MODELS`. Start and verify the service again. History, workspaces and sessions now persist separately in `/var/lib/relay/pi-fixture`. Switch back to `mock` with the same procedure. For a temporary HTTP connection use the [phone gate](#temporary-http-over-tailscale) and the service MainPID; the HTTPS option below is not required for the pinned debug app.
+
+3. **Optional HTTPS, only with owner authorization:** inspect existing `tailscale serve status`, MagicDNS, HTTPS certificate setting and grants first. Limit destination TCP 443 to the designated phone/trusted owner devices; confirm an untrusted device is denied. HTTPS certificates can disclose the DNS name via public certificate transparency. Do not displace an existing mapping; the following assumes unused HTTPS port 443 on this node. No Funnel, forwarding, public DNS, firewall or LAN listener is needed.
 
 ```bash
 tailscale serve --help
@@ -96,11 +128,10 @@ tailscale serve status
 
 Use exactly the reported HTTPS origin (no path) with the [Android client](../android/README.md). Check unauthorized HTTP and WS, two simultaneous sessions, disconnect/replay, follow-up, cancellation and restart in mock mode first. Test on the actual GrapheneOS device; normal certificate validation is mandatory.
 
-4. **Separate approval for live Pi, account, provider and quota:** keep the fixture as the only project. Provision a separate, reviewed, root-owned Pi **1.9.0** CLI outside home, reachable by `relay`, not the owner's installation. Use supported Pi configuration as `relay` with `HOME=/var/lib/relay` and `--agent-dir /var/lib/relay/pi` (0700) for this account only. Do not copy personal tokens. Child environment is limited to HOME, PATH and PI_OFFLINE. Stop the service and create root-owned `/etc/relay/relay.env` using `sudoedit`; these are **placeholders**, not live settings:
+4. **Separate approval for live Pi, account, provider and quota:** keep the fixture as the only project. Use the staged root-owned Pi **1.9.0** CLI, not the owner's installation. The example unit requests `IPAddressDeny=any` except loopback. An external provider needs a **separately approved** egress policy; `RELAY_MODELS` alone does not grant network access. Use supported Pi configuration as `relay` with `HOME=/var/lib/relay` and `--agent-dir /var/lib/relay/pi` (0700) for this account only. Do not copy personal tokens. Child environment is limited to HOME, PATH and PI_OFFLINE. Stop the service and create root-owned `/etc/relay/relay.env` using `sudoedit`; these are **placeholders**, not live settings:
 
 ```ini
 RELAY_ADAPTER=pi
-RELAY_PI=/absolute/path/to/approved/pi
 RELAY_MODELS=provider/exact-model-id,provider/another-id
 RELAY_CONCURRENCY=2
 ```

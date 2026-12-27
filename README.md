@@ -29,9 +29,11 @@ Use the [local walkthrough](docs/runbook.md) to launch and replay a task. Stop w
 ## What's here
 
 - [Server](server/): authenticated project/model catalog, idempotent launch and follow-up, two workers plus bounded queue, cancellation, SQLite history, ordered WebSocket replay and interruption recovery.
-- [Android](android/README.md): HTTPS by default, Keystore-protected token, dark Compose list, launch and agent detail. Requires JDK 17 and SDK 36. For a personal debug build without certificates, see [HTTP over Tailscale](docs/runbook.md#temporary-http-over-tailscale). Compose and VPN binding checks passed on API 37; the phone-to-host workflow is still pending.
+- [Android](android/README.md): HTTPS by default, Keystore-protected token, dark Compose list, launch and agent detail. Requires JDK 17 and SDK 36. For a personal debug build without certificates, see [HTTP over Tailscale](docs/runbook.md#temporary-http-over-tailscale). Compose, VPN binding and an initial phone-to-host mock run passed on API 37. The real Pi phone workflow is pending.
 - [Protocol](docs/api.md) · [Pi decision](docs/adr/0001-agent-backend.md) · [Security boundary](docs/security.md) · [Operator runbook](docs/runbook.md).
 
 **Planned: [QR code pairing](android/README.md#planned-qr-code-pairing).** Scan a one-time code on the workstation instead of typing a bearer token. Until then, use manual setup or [rotate a lost token over SSH](docs/runbook.md#token-recovery-over-ssh).
 
-Real Pi mode requires the dedicated `relay` account and explicit model choices. It can only use the bundled fixture reader. No personal repo registration, shell, writes, worktrees, approval dialogs, interrupted-run resumption, merge or notifications. Production sandboxing, tailnet deployment and operator-approved live inference are separate, unverified steps.
+[Stage and check a pinned Fedora release](docs/runbook.md#stage-a-release-without-installing-it) with `deploy/stage.sh`. A [temporary Pixel test](docs/runbook.md#temporary-pixel-test-with-the-real-pi-cli) can use real Pi with a **scripted local model** and the existing mock pairing. It requires operator approval, not a provider account.
+
+Real Pi mode requires the dedicated `relay` identity and explicit model choices. It can only use the bundled fixture reader. No personal repo registration, shell, writes, worktrees, approval dialogs, interrupted-run resumption, merge or notifications. Production sandboxing, tailnet deployment and operator-approved live inference are separate, unverified steps.

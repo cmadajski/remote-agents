@@ -21,6 +21,8 @@ for package in server deploy/runtime; do
 done
 mv "$stage/deploy/runtime" "$stage/runtime"
 cp "$stage/deploy/relay.service.example" "$stage/relay.service"
+# The stage has no state or secrets. Allow a dedicated UID to read its read-only bind mount.
+chmod -R u=rwX,go=rX "$stage"
 # Keep the checks independent of host listeners, home, Pi and the build-time Node installation.
 bwrap --unshare-all --unshare-user --unshare-net --disable-userns --die-with-parent --new-session \
   --clearenv --ro-bind /usr /usr --symlink usr/lib64 /lib64 --symlink usr/lib /lib --symlink usr/bin /bin \
@@ -31,6 +33,7 @@ bwrap --unshare-all --unshare-user --unshare-net --disable-userns --die-with-par
     test "$(node --version)" = v24.18.0
     test ! -e /home
     systemd-analyze verify --man=no --generators=no ../relay.service
+    python3 -B -m unittest discover -s ../deploy
     node --test test/pi-local.ts
   ' >&2
 trap - EXIT
