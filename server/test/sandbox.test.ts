@@ -3,9 +3,8 @@
 import assert from 'node:assert/strict';
 import { existsSync, linkSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { sandboxProof, type Podman } from '../src/sandbox.ts';
+import { probeImageId as image, sandboxProof, type Podman } from '../src/sandbox.ts';
 
-const image = 'a'.repeat(64);
 const host = { security: { rootless: true, selinuxEnabled: true, seccompEnabled: true }, serviceIsRemote: false,
   cgroupManager: 'systemd', cgroupVersion: 'v2', cgroupControllers: ['cpu', 'memory', 'pids'] };
 
@@ -46,6 +45,17 @@ function fixture() {
         assert.deepEqual(args, ['ps', '--all', '--no-trunc', `--filter=label=dev.relay.probe=${nonce}`, '--format={{.ID}}']);
         return id;
       case 'container':
+        if (args[2] === '--format={{.State.Running}}') {
+          assert.equal(step, 'orphan');
+          assert.equal(args.at(-1), id);
+          return String(running);
+        }
+        if (args[2] === '--format={{json .State}}') {
+          assert.deepEqual(args, ['container', 'inspect', '--format={{json .State}}', id]);
+          return JSON.stringify({ Status: 'exited', Running: running, OOMKilled: false, Error: '', ExitCode: step === 'timeout' ? -1 : 137,
+            StartedAt: '2026-12-27T16:22:07.165150446-05:00', FinishedAt: step === 'timeout'
+              ? '2026-12-27T16:22:09.211706772-05:00' : '2026-12-27T16:22:07.310000000-05:00' });
+        }
         assert.deepEqual(args, ['container', 'inspect',
           '--format={{.ID}} {{.Name}} {{.Image}} {{index .Config.Labels "dev.relay.probe"}}', id]);
         return `${id} relay-2a-${nonce} ${image} ${state.wrongOwner ? 'foreign' : nonce}`;
@@ -75,7 +85,7 @@ function fixture() {
         assert.equal(args[1], id);
         assert.equal(running, step === 'timeout');
         running = false;
-        return '137';
+        return step === 'timeout' ? '-1' : '137';
       case 'rm':
         assert.deepEqual(args, ['rm', '--force', '--time=1', id]);
         if (step === 'orphan') assert.ok(running);
@@ -91,9 +101,9 @@ function fixture() {
 
 const quiet = () => {};
 
-test('sandbox: opt-in requires a full local image ID and supported host, no fallback', async () => {
+test('sandbox: opt-in requires the pinned local image ID and supported host, no fallback', async () => {
   const unexpected = async () => assert.fail('should not invoke Podman');
-  for (const invalid of ['', '--privileged', 'python:latest', image.slice(1), image + '\n']) {
+  for (const invalid of ['', '--privileged', 'python:latest', 'a'.repeat(64), image.slice(1), image + '\n']) {
     await assert.rejects(sandboxProof(invalid, unexpected, quiet), /image ID/);
   }
   for (const change of [{ security: { ...host.security, rootless: false } }, { serviceIsRemote: true },
@@ -127,6 +137,23 @@ test('sandbox: read first, one disposable write, recreate, cancel, time out and 
     assert.ok(!flags.some(f => /unconfined|label=disable/.test(f)));
     assert.deepEqual(args.slice(-9, -4), [image, '-I', '-B', '-S', '-c']);
     assert.equal(args.at(-4), readFileSync(new URL('../sandbox-worker.py', import.meta.url), 'utf8'));
+  }
+});
+
+test('sandbox: a timeout needs a matching non-OOM exit near the deadline, not just wait -1', async () => {
+  for (const change of [{ Running: true }, { Status: 'stopping' }, { OOMKilled: true }, { Error: 'failure' }, { ExitCode: 137 },
+    { FinishedAt: '2026-12-27T16:22:07.5-05:00' }, { FinishedAt: '2026-12-27T16:22:22-05:00' }]) {
+    const { invoke, state } = fixture();
+    await assert.rejects(sandboxProof(image, async (args, env) => {
+      const value = await invoke(args, env);
+      if (state.started.at(-1) === 'timeout' && args.includes('--format={{json .State}}')) {
+        return JSON.stringify({ ...JSON.parse(value), ...change });
+      }
+      return value;
+    }, quiet), /worker exit/i);
+    assert.equal(state.started.at(-1), 'timeout');
+    assert.equal(state.removed.length, 5);
+    assert.ok(!existsSync(state.root));
   }
 });
 

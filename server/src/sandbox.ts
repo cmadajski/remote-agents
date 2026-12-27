@@ -10,9 +10,12 @@ import { userInfo } from 'node:os';
 import { join } from 'node:path';
 
 export type Podman = (args: string[], env: NodeJS.ProcessEnv) => Promise<string>;
+// docker.io/library/python:3.13-slim, linux/amd64. See docs/sandbox-probe.md for the manifest.
+export const probeImageId = '1aa6f25f1b9e3956c73e545a3d8077d93cde4396a8455a7fb29e46842bd3ca13';
 const fullId = /^[0-9a-f]{64}$/;
 const worker = readFileSync(new URL('../sandbox-worker.py', import.meta.url), 'utf8');
 const python = '/usr/local/bin/python3';
+const deadlineSeconds = 2;
 const steps = ['read', 'write', 'reopen', 'cancel', 'timeout', 'orphan'] as const;
 type Step = typeof steps[number];
 
@@ -82,15 +85,33 @@ function createArgs(root: string, image: string, step: Step, nonce: string) {
     '--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777,notmpcopyup',
     `--volume=${root}/work:/work:${mode},Z,bind,rprivate,noexec,nosuid,nodev`, '--workdir=/work',
     '--cpus=0.5', '--memory=128m', '--memory-swap=160m', '--pids-limit=32', '--ulimit=core=0:0',
-    '--ulimit=fsize=1048576:1048576', `--timeout=${step === 'timeout' ? 2 : 15}`, '--restart=no',
+    '--ulimit=fsize=1048576:1048576', `--timeout=${step === 'timeout' ? deadlineSeconds : 15}`, '--restart=no',
     `--entrypoint=${python}`, image, '-I', '-B', '-S', '-c', worker, step, root,
     readlinkSync('/proc/self/ns/net'),
   ];
 }
 
+type Call = (...args: string[]) => Promise<string>;
+
+// Podman 6.2.1/conmon 2.2.1 reports -1 on deadline expiry, not the explicit
+// SIGKILL's 137. Never accept a wait result alone as evidence of enforcement.
+async function verifyExit(call: Call, id: string, step: 'cancel' | 'timeout') {
+  const code = await call('wait', id);
+  const raw = await call('container', 'inspect', '--format={{json .State}}', id);
+  let state;
+  try { state = JSON.parse(raw); } catch { throw new Error('Invalid worker state.'); }
+  check(state?.Status === 'exited' && state.Running === false && state.OOMKilled === false && state.Error === '' &&
+    (code === '137' || (step === 'timeout' && code === '-1')) && state.ExitCode === Number(code),
+    'Unexpected worker exit.');
+  const elapsed = Date.parse(state.FinishedAt) - Date.parse(state.StartedAt);
+  const deadline = deadlineSeconds * 1000;
+  check(step === 'timeout' ? elapsed >= deadline - 500 && elapsed <= deadline + 2000 : elapsed >= 0 && elapsed < 5000,
+    'Worker exit outside expected time window.');
+}
+
 // The random label locates a possible orphan even when create's response was lost.
 // Never start, kill or remove by name, prefix, label alone, or an unverified CLI response.
-async function owned(call: (...args: string[]) => Promise<string>, nonce: string, image: string, id: string) {
+async function owned(call: Call, nonce: string, image: string, id: string) {
   check(fullId.test(id), 'Expected one full container ID.');
   const identity = await call('container', 'inspect',
     '--format={{.ID}} {{.Name}} {{.Image}} {{index .Config.Labels "dev.relay.probe"}}', id);
@@ -98,7 +119,7 @@ async function owned(call: (...args: string[]) => Promise<string>, nonce: string
 }
 
 export async function sandboxProof(image: string, invoke: Podman, report: (message: string) => void, signal?: AbortSignal) {
-  check(fullId.test(image), 'Supply the approved local Python image ID (64 lowercase hex digits).');
+  check(image === probeImageId, 'Supply the pinned local Python image ID from docs/sandbox-probe.md.');
   const root = mkdtempSync('/tmp/relay-2a-');
   const socket = createServer(client => client.destroy());
   let safeToDelete = true;
@@ -146,18 +167,21 @@ export async function sandboxProof(image: string, invoke: Podman, report: (messa
             orphan = true;
           } else {
             if (step === 'cancel') await call('kill', '--signal=KILL', id);
-            check(await call('wait', id) === '137', 'Expected killed worker.');
+            await verifyExit(call, id, step);
           }
         }
       } finally {
         const id = await find();
         check(orphan ? id !== '' : created === undefined || id === created, 'Could not reconcile the created container.');
+        let foundRunning = false;
         if (id) {
           await owned(call, nonce, image, id);
+          if (orphan) foundRunning = await call('container', 'inspect', '--format={{.State.Running}}', id) === 'true';
           await call('rm', '--force', '--time=1', id);
           check(await find() === '', 'Container cleanup not confirmed.');
         }
         safeToDelete = true;
+        check(!orphan || foundRunning, 'Orphan was not running at reconciliation.');
       }
       signal?.throwIfAborted();
       verify(root, step !== 'read');

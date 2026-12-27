@@ -1,10 +1,10 @@
 # Relay — Phase 2 handoff
 
-**Updated 2026-12-27 · Start here in a fresh session.** Phase 1 works on a disposable fixture. [Phase 2A inspection and offline probe tests](docs/sandbox-probe.md) are done. **Real rootless Podman integration is blocked**: no approved local image found. No Podman runtime was initialized for the probe. Do not start 2B yet.
+**Updated 2026-12-27 · Start here in a fresh session.** Phase 1 works on a disposable fixture. The [Phase 2A rootless Podman probe](docs/sandbox-probe.md) passed all six real checks under the Fedora developer account, **not** the service. Next: **2B, synthetic local Git registration and independent workspaces only**. No real projects or new Android profiles.
 
 ## Suggested first prompt
 
-> Read `PHASE-2-HANDOFF.md`, `docs/sandbox-probe.md` and the referenced design and safety docs. Continue Phase 2A only: confirm approval for rootless runtime initialization and a specific local Python image before running the disposable probe. Ask separately before acquiring an image. Preserve the working scratch path. Report actual checks, blockers, rollback and any permissions needed. Do not use the owner's project checkouts, real credentials, live inference, container networking or GitHub.
+> Read `PHASE-2-HANDOFF.md`, `docs/sandbox-probe.md` and the referenced design and safety docs. Start Phase 2B only. Use fresh synthetic Git repositories to test a host-approved committed base, separate branches and independent files for two agents, and one writer per workspace. Keep shared Git metadata out of the workspaces. Prove that dirty and untracked source files are not imported and the source remains unchanged. Preserve `scratch`. No owner project checkouts, real credentials, live inference, service changes, container networking or GitHub.
 
 ## Context and decisions
 
@@ -20,20 +20,23 @@
 | Fedora supervisor | Node 24.18.x, TypeScript/Fastify, SQLite, bearer auth, idempotent launches, bounded queue, cancellation, ordered REST/WebSocket replay, interruption recovery. Pi 1.9.0 RPC reopens each agent's JSONL on follow-up. No automatic interrupted-command resume. |
 | Pixel 10 / GrapheneOS API 37 | Installed debug APK. The owner verified scripted Pi launch, tool output, background/reconnect, follow-ups, two simultaneous sessions and independent stops. Native settings, agent list, launch and detail screens only. |
 | Local inference | The owner confirmed Llama 3.1 and the Qwen pair configuration on the Pixel. Both Qwen 3.5 4B and 9B passed local tool and follow-up checks. Ollama 0.33.3 on loopback, thinking disabled, **one live worker**. Don't claim concurrent live inference or cloud-provider verification. |
-| Current boundary | Only `scratch`, a throwaway Git directory with a bundled README and `fixture_read`. An agent can describe code but **cannot edit or run it**. No Podman execution, project registry, durable recovery snapshots, diff review, commit or push API yet. Bubblewrap stage tests are not Podman validation. |
+| Current boundary | Only `scratch`, a throwaway Git directory with a bundled README and `fixture_read`. An agent can describe code but **cannot edit or run it**. No daemon Podman execution, project registry, durable recovery snapshots, diff review, commit or push API yet. |
+| Phase 2A probe | Separate operator test only. Read-only, write, reopen, cancellation, timeout and simulated orphan cleanup passed with the pinned local `python:3.13-slim` image, no container networking, SELinux enforcing. No aggregate workspace quota or service deployment. |
 
 **Temporary runtime, not an installation:** at handoff the last `relay-pi-smoke.service` Qwen test started 2026-12-27 14:49:12 EST and was due to expire at 16:19:12 EST. It uses a dynamic `relay` user. Stopping or expiry deletes `/run/relay-pi-smoke`, including all test workspaces and sessions. Never put real work there. `server/.relay/mock/` is separate private development state; don't read, rotate or commit credentials. `.relay/releases/` holds ignored stages, not live data.
 
 If runtime status matters, inspect `date`, `systemctl status relay-pi-smoke.service`, `tailscale serve status --json` (including `Foreground`) and `ss -ltn 'sport = :8080 or sport = :8787'`. Do not restart or replace anything by default. The operator prefers HTTP/WS **inside encrypted Tailscale**: personal debug APK pinned to one workstation IPv4, port 8787 and VPN-bound sockets; release builds require HTTPS. Keep bearer auth and Android Keystore. Existing grants were broad: only the temporary [Pixel gate](deploy/pixel_serve.py) with Serve PROXY v1 was tested, not direct forwarding, permanent access or Funnel. Use the runbook for separately approved tests. QR enrollment is planned, not implemented.
 
-## Phase 2A — first independently testable change
+## Phase 2A — completed feasibility test (developer account only)
+
+The approved image remains in rootless storage; no containers or fixtures remain. See the [probe runbook](docs/sandbox-probe.md) for exact IDs, checks and rollback. Do not pull again or change accounts/services without authorization. Original scope:
 
 1. Establish the regression baseline below. Inspect installed Podman (previously 6.2.1), rootless user/sub-ID mappings, SELinux, cgroups, available **local** images and storage. Check what inspection may initialize before doing it. No automatic pulls or global configuration changes. If there is no usable approved image, test the command builder with fixtures and report the blocked integration check.
 2. Design a small server-side sandbox runner separate from `workspace.ts` and `rpc.ts`. Use a fresh synthetic project and fake worker, fixed approved image identity and commands, no model or phone required. Exercise read-only first; allow writes only to a disposable test mount. Never run untrusted commands on the host, even on startup failure.
 3. Prove isolation with positive **and** negative tests: permitted read; read-only write rejected; controlled write/test succeeds only on the writable copy; no access to sibling/host sentinels, shared Git state, secrets, host sockets or network. Cover path traversal, symlink/hardlink escape, resource limits, cancellation, orphan cleanup and recreation over retained files. Keep SELinux enforcing. Never relabel the owner's checkout.
 4. Record exact commands, results, missing protections and cleanup. Do not expose a new execution profile to Android yet. Rollback must leave Phase 1 usable: remove only containers and disposable fixtures created by the test; no global prune/reset or deletion of user state.
 
-**Deployment question to resolve:** the smoke unit's `DynamicUser`, hidden home, `NoNewPrivileges`, device and cgroup restrictions are not a proven rootless Podman environment. Check persistent storage, UID/GID mappings, namespace helpers, runtime directories, SELinux labels and limits under the intended identity. A developer-user test is not proof for the service. Propose an isolated runner or dedicated account if needed; don't silently drop hardening or grant a runtime socket to Pi.
+**Before deployment:** prefer a separate unprivileged runner with dedicated mappings, persistent quota-backed storage and cgroup delegation. The smoke unit's `DynamicUser`, hidden home, `NoNewPrivileges`, device and cgroup restrictions are not a proven rootless Podman environment. Check persistent storage, UID/GID mappings, namespace helpers, runtime directories, SELinux labels and limits under the intended identity. A developer-user test is not proof for the service. Propose an isolated runner or dedicated account if needed; don't silently drop hardening or grant a runtime socket to Pi.
 
 ## Then, in order
 
@@ -47,7 +50,7 @@ Keep later work (History, Host metrics, notifications, input/approval UX, QR pai
 
 ## Code map and regression checks
 
-- 2A only: `server/src/sandbox.ts`, `server/sandbox-worker.py`, `server/test/{sandbox.test,sandbox-local}.ts`. The six new offline tests bring the backend total to 16. Use the [probe runbook](docs/sandbox-probe.md) for integration prerequisites and cleanup.
+- 2A only: `server/src/sandbox.ts`, `server/sandbox-worker.py`, `server/test/{sandbox.test,sandbox-local}.ts`. The seven offline probe tests bring the backend total to 17. Use the [probe runbook](docs/sandbox-probe.md) for integration prerequisites and cleanup.
 - Server: `server/src/{config,api,supervisor,workspace,rpc}.ts`, `server/fixture-tool.mjs`, `server/src/{store.ts,001.sql}`. Current follow-up route hard-codes `scratch`; persist the authorized profile and workspace per agent before expanding it. Add versioned migrations, not just edits to the initial schema. Preserve the event allowlist and `agent_settled` semantics.
 - Android: `android/app/src/main/java/dev/relay/app/` — `Protocol.kt`, `RelayViewModel.kt` and `Forms.kt` assume scratch. `RelayApi.kt` handles transport; `Timeline.kt` handles replay. Update `shared/protocol/` and contract tests alongside any API change.
 - Deployment: `deploy/stage.sh`, `deploy/pi-smoke.sh`, `deploy/ollama.mts`, `deploy/pixel_serve.py`, `deploy/relay.service.example`. The example persistent service was **not** installed.
