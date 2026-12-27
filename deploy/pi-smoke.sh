@@ -16,12 +16,30 @@ if [[ ${stage%/*} != "$PWD/.relay/releases" || ! -x $stage/runtime/node_modules/
   echo 'Need a tested release under .relay/releases and a private mock verifier.' >&2
   exit 1
 fi
-# Hide all of home except the read-only release. Load only the verifier, not the token or mock DB.
+# Fedora denies init_t reads of user_home_t. Give systemd a short-lived, private
+# copy in the operator's runtime directory, never the bearer token or mock DB.
+runtime=/run/user/$EUID
+credential=$runtime/relay-verifier.XXXXXXXX
+if [[ $action == --start ]]; then
+  listeners=$(ss -Hltn 'sport = :8080 or sport = :8787')
+  if [[ -n $listeners || -e /run/relay-pi-smoke ]] || getent passwd relay >/dev/null || getent group relay >/dev/null; then
+    echo 'Expected unused ports 8080/8787, unused runtime directory and no existing relay account.' >&2
+    exit 1
+  fi
+  if [[ ! -d $runtime || -L $runtime || $(stat -c '%u:%a' "$runtime") != "$EUID:700" ]]; then
+    echo 'Expected a private /run/user directory for the operator.' >&2
+    exit 1
+  fi
+  umask 077
+  credential=$(mktemp -- "$credential")
+  trap 'rm -f -- "$credential"' EXIT
+  cp -- "$verifier" "$credential"
+fi
 run=(/usr/bin/systemd-run --unit=relay-pi-smoke --collect --service-type=exec --expand-environment=no
   -p DynamicUser=yes -p User=relay -p RuntimeDirectory=relay-pi-smoke -p RuntimeDirectoryMode=0700
   -p RuntimeMaxSec=90min -p TimeoutStopSec=15 -p KillMode=mixed -p UMask=0077
   -p ProtectHome=tmpfs -p TemporaryFileSystem=/opt:ro -p "BindReadOnlyPaths=$stage:/opt/relay/current"
-  -p "LoadCredential=verifier:$verifier" -p ProtectSystem=strict -p PrivateTmp=yes -p PrivateDevices=yes
+  -p "LoadCredential=verifier:$credential" -p ProtectSystem=strict -p PrivateTmp=yes -p PrivateDevices=yes
   -p NoNewPrivileges=yes -p CapabilityBoundingSet= -p ProtectControlGroups=yes -p ProtectKernelTunables=yes
   -p 'RestrictAddressFamilies=AF_INET AF_UNIX' -p IPAddressDeny=any -p IPAddressAllow=localhost
   -p MemoryMax=2G -p CPUQuota=200% -p TasksMax=128 -p LimitCORE=0
@@ -34,9 +52,5 @@ if [[ $action != --start ]]; then
   printf 'Preview only: sudo'; printf ' %q' "${run[@]}"; printf '\n'
   exit 0
 fi
-listeners=$(ss -Hltn 'sport = :8080 or sport = :8787')
-if [[ -n $listeners || -e /run/relay-pi-smoke ]] || getent passwd relay >/dev/null || getent group relay >/dev/null; then
-  echo 'Expected unused ports 8080/8787, unused runtime directory and no existing relay account.' >&2
-  exit 1
-fi
-exec sudo -- "${run[@]}"
+# Type=exec waits for credential setup. Keep the shell alive for cleanup on success or failure.
+sudo -- "${run[@]}"
