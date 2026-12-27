@@ -1,10 +1,10 @@
 # Relay — Phase 2 handoff
 
-**Updated 2026-12-27 · Start here in a fresh session.** Phase 1 works on a disposable fixture. The [Phase 2A rootless Podman probe](docs/sandbox-probe.md) passed all six real checks under the Fedora developer account, **not** the service. Next: **2B, synthetic local Git registration and independent workspaces only**. No real projects or new Android profiles.
+**Updated 2026-12-27 · Start here in a fresh session.** Phase 1 works on a disposable fixture. The [Phase 2A rootless Podman probe](docs/sandbox-probe.md) passed all six real checks under the Fedora developer account, **not** the service. [Phase 2B registration and independent Git workspaces](docs/project-workspaces.md) passed on synthetic SHA-1 and SHA-256 repositories. Next: **2C recovery on synthetic files only**. No real projects or new Android profiles.
 
 ## Suggested first prompt
 
-> Read `PHASE-2-HANDOFF.md`, `docs/sandbox-probe.md` and the referenced design and safety docs. Start Phase 2B only. Use fresh synthetic Git repositories to test a host-approved committed base, separate branches and independent files for two agents, and one writer per workspace. Keep shared Git metadata out of the workspaces. Prove that dirty and untracked source files are not imported and the source remains unchanged. Preserve `scratch`. No owner project checkouts, real credentials, live inference, service changes, container networking or GitHub.
+> Read `PHASE-2-HANDOFF.md`, `docs/project-workspaces.md`, `docs/sandbox-probe.md` and the referenced design and safety docs. Start Phase 2C only. Use synthetic workspaces to test verified baseline, periodic and final checkpoints outside agent files, interruption handling, disk-pressure failure and non-destructive restore to a new directory. Prove recovery of edits and eligible new files after deleting a disposable working tree. Preserve `scratch`. No owner project checkouts, real credentials, live inference, service changes, container networking or GitHub.
 
 ## Context and decisions
 
@@ -20,8 +20,9 @@
 | Fedora supervisor | Node 24.18.x, TypeScript/Fastify, SQLite, bearer auth, idempotent launches, bounded queue, cancellation, ordered REST/WebSocket replay, interruption recovery. Pi 1.9.0 RPC reopens each agent's JSONL on follow-up. No automatic interrupted-command resume. |
 | Pixel 10 / GrapheneOS API 37 | Installed debug APK. The owner verified scripted Pi launch, tool output, background/reconnect, follow-ups, two simultaneous sessions and independent stops. Native settings, agent list, launch and detail screens only. |
 | Local inference | The owner confirmed Llama 3.1 and the Qwen pair configuration on the Pixel. Both Qwen 3.5 4B and 9B passed local tool and follow-up checks. Ollama 0.33.3 on loopback, thinking disabled, **one live worker**. Don't claim concurrent live inference or cloud-provider verification. |
-| Current boundary | Only `scratch`, a throwaway Git directory with a bundled README and `fixture_read`. An agent can describe code but **cannot edit or run it**. No daemon Podman execution, project registry, durable recovery snapshots, diff review, commit or push API yet. |
+| Current boundary | Only `scratch`, a throwaway Git directory with a bundled README and `fixture_read`. An agent can describe code but **cannot edit or run it**. No daemon Podman execution or project registration, durable recovery snapshots, diff review, commit or push API yet. |
 | Phase 2A probe | Separate operator test only. Read-only, write, reopen, cancellation, timeout and simulated orphan cleanup passed with the pinned local `python:3.13-slim` image, no container networking, SELinux enforcing. No aggregate workspace quota or service deployment. |
+| Phase 2B library | Synthetic host-only bundle import into a private bare repo, one `relay/<UUID>` branch and independent working files per agent. Exclusive writer marker survives process loss. Not integrated with the sandbox or daemon; no checkpoints or restore yet. |
 
 **Temporary runtime, not an installation:** at handoff the last `relay-pi-smoke.service` Qwen test started 2026-12-27 14:49:12 EST and was due to expire at 16:19:12 EST. It uses a dynamic `relay` user. Stopping or expiry deletes `/run/relay-pi-smoke`, including all test workspaces and sessions. Never put real work there. `server/.relay/mock/` is separate private development state; don't read, rotate or commit credentials. `.relay/releases/` holds ignored stages, not live data.
 
@@ -38,9 +39,12 @@ The approved image remains in rootless storage; no containers or fixtures remain
 
 **Before deployment:** prefer a separate unprivileged runner with dedicated mappings, persistent quota-backed storage and cgroup delegation. The smoke unit's `DynamicUser`, hidden home, `NoNewPrivileges`, device and cgroup restrictions are not a proven rootless Podman environment. Check persistent storage, UID/GID mappings, namespace helpers, runtime directories, SELinux labels and limits under the intended identity. A developer-user test is not proof for the service. Propose an isolated runner or dedicated account if needed; don't silently drop hardening or grant a runtime socket to Pi.
 
+## Phase 2B — completed synthetic registration and workspace proof
+
+Read the [project workspace runbook](docs/project-workspaces.md). An owner-initiated single-branch bundle avoids giving the service desktop access. The tests simulate a completed private handoff, not a deployed transfer helper. The versioned records, bare repository and exclusive writer marker are outside `agents/<UUID>/files`. Keep incomplete or interrupted state for inspection. Never treat a stale marker as permission to retry. No live registry, service changes or prior permission to import real data.
+
 ## Then, in order
 
-- **2B — Local registration and workspaces.** Synthetic local Git repos first. Import an approved committed base without mounting or changing the desktop checkout. Separate files and branch per agent, one writer per workspace. Decide how an owner exports to service storage despite `ProtectHome`.
 - **2C — Recovery.** Establish durable state outside containers and smoke runtime. Implement baseline, periodic and final checkpoints, crash reconciliation and non-destructive restore. Prove a deleted disposable tree can be recovered, including eligible new files. Agree exclusions, retention and disk-pressure handling before valuable data.
 - **2D — Coding tools.** Route explicitly scoped Pi tools through the tested runner. Recreate a container on follow-up, reuse the session and workspace. Never enable Pi's unrestricted built-ins. Expose only verified profiles.
 - **2E — Android review.** Project/environment/profile selection, bounded diffs, tests and checkpoint status, editable commit message, explicit decisions and stale-review rejection. Preserve auth, idempotency and reconnect behavior.
@@ -50,7 +54,8 @@ Keep later work (History, Host metrics, notifications, input/approval UX, QR pai
 
 ## Code map and regression checks
 
-- 2A only: `server/src/sandbox.ts`, `server/sandbox-worker.py`, `server/test/{sandbox.test,sandbox-local}.ts`. The seven offline probe tests bring the backend total to 17. Use the [probe runbook](docs/sandbox-probe.md) for integration prerequisites and cleanup.
+- 2B only: `server/src/{projects,git-base}.ts`, `server/test/projects.test.ts`. Eight synthetic tests, including a writer exiting mid-lease. Run `(cd server && node --test test/projects.test.ts)`.
+- 2A only: `server/src/sandbox.ts`, `server/sandbox-worker.py`, `server/test/{sandbox.test,sandbox-local}.ts`. Seven offline probe tests. Use the [probe runbook](docs/sandbox-probe.md) for integration prerequisites and cleanup.
 - Server: `server/src/{config,api,supervisor,workspace,rpc}.ts`, `server/fixture-tool.mjs`, `server/src/{store.ts,001.sql}`. Current follow-up route hard-codes `scratch`; persist the authorized profile and workspace per agent before expanding it. Add versioned migrations, not just edits to the initial schema. Preserve the event allowlist and `agent_settled` semantics.
 - Android: `android/app/src/main/java/dev/relay/app/` — `Protocol.kt`, `RelayViewModel.kt` and `Forms.kt` assume scratch. `RelayApi.kt` handles transport; `Timeline.kt` handles replay. Update `shared/protocol/` and contract tests alongside any API change.
 - Deployment: `deploy/stage.sh`, `deploy/pi-smoke.sh`, `deploy/ollama.mts`, `deploy/pixel_serve.py`, `deploy/relay.service.example`. The example persistent service was **not** installed.

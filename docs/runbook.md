@@ -4,6 +4,8 @@ Development needs only the [local quickstart](../README.md). Staging is unprivil
 
 For the separate [Phase 2A sandbox probe](sandbox-probe.md), start with offline fixtures. Running real containers needs approval and a pinned local image. Do not run it in the smoke service.
 
+For [Phase 2B](project-workspaces.md), run `(cd server && node --test test/projects.test.ts)` to exercise registration, independent branches and writer exclusion entirely on synthetic local repositories. No live checkout, service or Podman is required.
+
 ## Local exercise
 
 With the mock running, use a second private Bash terminal with `curl`, `uuidgen` and `jq`. Keep shell tracing off. Read the Relay token interactively; do not put it on a command line or in a URL.

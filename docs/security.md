@@ -17,4 +17,6 @@
 
 The [Phase 2A sandbox probe](sandbox-probe.md) passed on the developer account with a pinned Python image and synthetic files. It is an isolated operator test, not a daemon capability. This does not establish confinement under the service identity or an aggregate workspace quota. Follow [ADR 0002](adr/0002-sandbox-recovery-and-git.md). Before enabling real projects, prove rootless sandbox mounts, symlink and hardlink confinement, service identity, SELinux policy, absence of host sockets, egress controls, resource limits, cancellation and recovery. Approval UI alone is never a security boundary.
 
+The [Phase 2B host library](project-workspaces.md) accepts only private, single-branch bundle exports in its synthetic test. It never receives a checkout path. A bundle can contain sensitive history; file-size checks are not an unpacking quota. An exclusive writer marker coordinates trusted callers but does not confine a process or provide recovery. No project tools are enabled.
+
 Keep the owner checkout, recovery history and trusted Git metadata outside agent mounts. Never pass personal SSH keys, an SSH agent socket, GitHub tokens or provider credentials to a container. An approved push is a separate trusted host action bound to the reviewed content and destination, not a new agent tool. Test first with disposable source and remote repositories.
