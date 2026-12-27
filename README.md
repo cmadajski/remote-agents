@@ -32,4 +32,6 @@ Use the [local walkthrough](docs/runbook.md) to launch and replay a task. Stop w
 - [Android](android/README.md): HTTPS by default, Keystore-protected token, dark Compose list, launch and agent detail. Requires JDK 17 and SDK 36. For a personal debug build without certificates, see [HTTP over Tailscale](docs/runbook.md#temporary-http-over-tailscale). Compose and VPN binding checks passed on API 37; the phone-to-host workflow is still pending.
 - [Protocol](docs/api.md) · [Pi decision](docs/adr/0001-agent-backend.md) · [Security boundary](docs/security.md) · [Operator runbook](docs/runbook.md).
 
+**Planned: [QR code pairing](android/README.md#planned-qr-code-pairing).** Scan a one-time code on the workstation instead of typing a bearer token. Until then, use manual setup or [rotate a lost token over SSH](docs/runbook.md#token-recovery-over-ssh).
+
 Real Pi mode requires the dedicated `relay` account and explicit model choices. It can only use the bundled fixture reader. No personal repo registration, shell, writes, worktrees, approval dialogs, interrupted-run resumption, merge or notifications. Production sandboxing, tailnet deployment and operator-approved live inference are separate, unverified steps.

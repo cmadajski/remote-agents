@@ -107,10 +107,17 @@ RELAY_CONCURRENCY=2
 
 Use actual exact IDs, comma-separated, no spaces, no wildcard or thinking suffix. Choose concurrency 1 or 2. `sudo systemctl start relay.service`; verify health and models. A live launch may incur charges. A suitable approved test prompt: “Use fixture_read. Which station comes after River?” Verify tool activity and session isolation. Do not use private data. Revert the adapter to `mock` and restart to stop using Pi.
 
-## Recovery, rotation and rollback
+## Token recovery over SSH
+
+If you're away from the workstation, use an existing trusted SSH connection to your normal operator account. You don't need to enable SSH for the `relay` service account. Relay stores a verifier, so you can **replace** a lost token, not retrieve it. Rotation affects every client using that instance.
+
+1. Use a private, unrecorded terminal. Stopping Relay interrupts active runs. If the token is exposed, stop promptly; otherwise let work finish first.
+2. For the dedicated service, run `sudo systemctl stop relay.service`, repeat **only the token command** in step 2 above, then run `sudo systemctl start relay.service`. For a manual mock, stop its temporary forward first, stop Node, then run `node src/token.ts` from `server/` as the same user with the **same `RELAY_STATE_DIR`**. Restart the mock and its approved forward.
+3. Enter the newly displayed token in **Settings → Test & save**. Don't put it in a shell command, URL or chat. The running daemon reads its verifier at startup, so generating a new token alone does **not** revoke a live session.
+
+## Recovery and rollback
 
 - Stop requests do not undo effects. Inspect `/var/lib/relay/workspaces/<agent UUID>` and `sessions/<agent UUID>` before any relaunch. Check `systemctl status` and the service cgroup for unexpected workers; never retry paid work blindly.
-- Token lost or exposed: `sudo systemctl stop relay.service`, repeat step 2's token command, restart, and re-pair. Restart closes old sockets and invalidates the old verifier. Logs never need a token.
 - Retention: no automatic deletion. Monitor `sudo du -sh /var/lib/relay`. Stop the service before backup, updates or restore. On an encrypted volume make a private snapshot, e.g. `sudo cp -a /var/lib/relay /encrypted/backups/relay-before-update` (new destination). This includes SQLite/WAL, projects, credentials and Pi sessions. Never upload it. For disposable development data, stop and move the entire state directory to a private archive rather than deleting individual files.
 - Update: repeat the staging/copy step into a **new** revision directory, retain the prior unit/config and revision, stop, snapshot, then `sudo ln -sfnT "/opt/relay/$revision" /opt/relay/current` and start. Roll back by stopping, switching that symlink back to the previous revision, restoring prior unit/config, moving the failed state aside and `sudo cp -a /encrypted/backups/relay-before-update /var/lib/relay` with the destination absent. Verify ownership, modes and SELinux labels, rotate restored credentials, `sudo systemctl daemon-reload`, then start and verify locally. Never silently discard newer sessions.
 - Remove only this mapping if created above: `tailscale serve --https=443 off`, then verify `tailscale serve status`. Do **not** reset unrelated Serve routes. `sudo systemctl disable --now relay.service`; to uninstall remove only `/etc/systemd/system/relay.service`, then `sudo systemctl daemon-reload`. Keep the dedicated account and state isolated pending explicit data-retirement and provider revocation decisions.

@@ -49,6 +49,16 @@ This APK contains the workstation's tailnet IPv4, **not a token**. Don't distrib
 
 The saved origin and token are one AES-256-GCM record in app-private no-backup storage, encrypted with an Android Keystore key. The app disables redirects, backups and screen capture. REST and WebSocket upgrades use `Authorization: Bearer …` headers only and no request logging. TLS validation is unchanged for HTTPS; HTTP in the opt-in debug build relies on Tailscale for encryption. Don't place secrets in prompts, Gradle properties, URLs or source files.
 
+## Planned QR code pairing
+
+**Not implemented yet.** The goal is to pair once without typing a long token, then reconnect silently using Android Keystore.
+
+1. The owner requests a QR code in a private workstation terminal. Generate it locally with the Relay origin and a short-lived, single-use pairing code, **not** the long-lived bearer token.
+2. In Settings, choose **Scan pairing code**. Scan on-device without Google services, validate the origin against the existing transport policy and show the host for confirmation before contacting it. Never send an existing credential to a scanned host.
+3. The host redeems the code once and issues a revocable credential. Verify authenticated health before replacing the saved connection. Reject expired, cancelled or reused codes, including simultaneous redemption attempts. Keep codes and tokens out of URLs and logs.
+
+Keep manual entry available if camera access is denied or the workstation is remote. See [token recovery over SSH](../docs/runbook.md#token-recovery-over-ssh).
+
 ## Client behavior and limits
 
 - `RelayApi.kt` builds all routes under `/api/v1`. Launch sends `executionProfileId: "scratch"`. Launch and follow-up use independent UUID `Idempotency-Key` values, reused for unchanged retries. Edits can start another run. No automatic command resubmission. Cancel sends an empty POST with **`X-Relay-Run-Id: <confirmed run UUID>`**, no idempotency key. The server must atomically reject a stale run ID; the local check alone cannot close the race.
