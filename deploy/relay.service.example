@@ -10,12 +10,13 @@ WorkingDirectory=/opt/relay/current/server
 StateDirectory=relay
 StateDirectoryMode=0700
 UMask=0077
-Environment=PATH=/opt/relay/node/bin:/usr/bin
+Environment=PATH=/opt/relay/current/runtime/node_modules/.bin:/usr/bin
 Environment=HOME=/var/lib/relay
 Environment=RELAY_STATE_DIR=/var/lib/relay
 Environment=RELAY_ADAPTER=mock
+Environment=RELAY_PI=/opt/relay/current/runtime/node_modules/.bin/pi
 EnvironmentFile=-/etc/relay/relay.env
-ExecStart=/usr/bin/env node src/main.ts
+ExecStart=/opt/relay/current/runtime/node_modules/.bin/node src/main.ts
 Restart=on-failure
 RestartSec=5
 KillMode=mixed
@@ -31,6 +32,9 @@ ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# Default mock and scripted Pi tests only need loopback. Requires cgroup BPF support.
+IPAddressDeny=any
+IPAddressAllow=localhost
 LockPersonality=yes
 TasksMax=128
 MemoryMax=2G
