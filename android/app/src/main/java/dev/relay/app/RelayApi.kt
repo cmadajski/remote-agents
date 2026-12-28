@@ -26,6 +26,7 @@ import okio.ByteString
 
 private val originPattern = Regex("""https://(?:[a-zA-Z0-9.-]+|\[[a-fA-F0-9:.]+])(?::[0-9]{1,5})?/?""", RegexOption.IGNORE_CASE)
 private val idPattern = Regex("[A-Za-z0-9._~-]+")
+private val simulatedId = Regex("simulated:[0-9a-f]{40}([0-9a-f]{24})?")
 
 internal val tailnetOrigin = BuildConfig.TAILNET_IP.takeIf { it.isNotEmpty() }?.let { "http://$it:8787" }
 
@@ -47,7 +48,7 @@ class Credentials(val origin: HttpUrl, val token: String) {
 
 internal class TailnetUnavailable : IOException()
 
-class HttpFailure(val status: Int, val description: String) : IOException() {
+class HttpFailure(val status: Int, val description: String, val code: String? = null) : IOException() {
     val authentication get() = status == 401 || status == 403
 }
 
@@ -103,7 +104,7 @@ class RelayApi internal constructor(private val credentials: Credentials, privat
             if (!response.isSuccessful) {
                 val problem = runCatching { wire.decodeFromString<Problem>(text) }.getOrNull()
                 val message = problem?.message?.replace(credentials.token, "[redacted]")?.take(240)
-                throw HttpFailure(response.code, message ?: "Request rejected")
+                throw HttpFailure(response.code, message ?: "Request rejected", problem?.code)
             }
             wire.decodeFromString<T>(text)
         }
@@ -114,7 +115,15 @@ class RelayApi internal constructor(private val credentials: Credentials, privat
     }
 
     suspend fun projects() = execute<Projects>(request(route("projects")).build()).projects
-        .filter { "scratch" in it.executionProfileIds }
+        .mapNotNull { project ->
+            if (project.id == REVIEW_PROJECT) {
+                val profiles = project.executionProfileIds.filter { it in demoProfiles }
+                val environments = project.environments.filter { it.id in demoEnvironments }
+                project.copy(executionProfileIds = profiles, environments = environments)
+                    .takeIf { profiles.isNotEmpty() && environments.isNotEmpty() }
+            } else project.copy(executionProfileIds = listOf("scratch"), environments = emptyList())
+                .takeIf { "scratch" in project.executionProfileIds }
+        }
 
     suspend fun models() = execute<Models>(request(route("models")).build()).models
 
@@ -127,14 +136,61 @@ class RelayApi internal constructor(private val credentials: Credentials, privat
     suspend fun agent(id: String) = execute<Agent>(request(agentRoute(id)).build()).also { require(it.id == id) }
 
     suspend fun launch(submission: Submission<Launch>): Agent {
-        require(submission.body.prompt.validPrompt())
-        return execute(post(route("agents"), wire.encodeToString(submission.body), submission.key))
+        require(submission.body.prompt.validPrompt() && submission.body.validScope())
+        return execute<Agent>(post(route("agents"), wire.encodeToString(submission.body), submission.key)).also {
+            val spec = submission.body
+            require(it.projectId == spec.projectId && it.modelId == spec.modelId &&
+                it.executionProfileId == spec.executionProfileId && it.environmentId == spec.environmentId)
+        }
     }
 
     suspend fun followUp(id: String, submission: Submission<FollowUp>): Agent {
         require(submission.body.prompt.validPrompt())
         return execute<Agent>(post(agentRoute(id, "messages"), wire.encodeToString(submission.body), submission.key))
             .also { require(it.id == id) }
+    }
+
+    suspend fun changes(id: String, offset: Int = 0, revision: String? = null): ChangePage {
+        require(offset in 0..49 && (offset == 0 || revision != null))
+        val url = agentRoute(id, "changes").newBuilder().addQueryParameter("offset", offset.toString())
+        if (revision != null) {
+            require(revisionPattern.matches(revision))
+            url.addQueryParameter("revision", revision)
+        }
+        val page = execute<ChangePage>(request(url.build()).build())
+        require(page.agentId == id && page.runId.isNotBlank() && page.offset == offset &&
+            page.synthetic && page.destination == null && page.projectId == REVIEW_PROJECT &&
+            page.environmentId in demoEnvironments && page.executionProfileId in demoProfiles &&
+            revisionPattern.matches(page.revision) && (revision == null || page.revision == revision))
+        val end = offset + page.files.size
+        require(page.branch == "relay/$id" && simulatedId.matches(page.base) && simulatedId.matches(page.tip))
+        require(page.totalFiles in end..50 && page.files.size <= 3 && page.excluded.size <= 16 &&
+            (page.files.isNotEmpty() || page.totalFiles == 0) && page.nextOffset == end.takeIf { it < page.totalFiles })
+        require(page.additions >= 0 && page.deletions >= 0 && page.files.all {
+            it.kind in setOf("added", "deleted", "modified") && it.diff.toByteArray().size <= 8192 &&
+                it.additions >= 0 && it.deletions >= 0 && it.path.isNotBlank() && (!it.binary || it.diff.isEmpty())
+        })
+        require(page.tests in setOf("passed", "failed", "not_run") &&
+            page.checkpoint.status in setOf("verified", "incomplete", "missing"))
+        require(!page.canApprove || (page.executionProfileId == "demo-write" && page.totalFiles > 0 &&
+            page.blockers.isEmpty() && page.excluded.isEmpty() && page.tests == "passed" &&
+            page.checkpoint.status == "verified" && !page.checkpoint.id.isNullOrBlank() &&
+            !page.checkpoint.timestamp.isNullOrBlank() && page.files.none { it.binary || it.truncated || it.diff.isEmpty() }))
+        page.review?.let {
+            require(it.agentId == id && it.runId == page.runId && it.revision == page.revision &&
+                (it.decision != "approve" || page.canApprove) &&
+                ReviewRequest(it.runId, it.revision, it.decision, it.commitMessage).valid())
+        }
+        return page
+    }
+
+    suspend fun review(id: String, submission: Submission<ReviewRequest>): ReviewReceipt {
+        val body = submission.body
+        require(body.valid())
+        val receipt = execute<ReviewReceipt>(post(agentRoute(id, "review"), wire.encodeToString(body), submission.key))
+        require(receipt.agentId == id && receipt.runId == body.runId && receipt.revision == body.revision &&
+            receipt.decision == body.decision && receipt.commitMessage == body.commitMessage)
+        return receipt
     }
 
     suspend fun cancel(id: String, confirmedRun: String): Agent {

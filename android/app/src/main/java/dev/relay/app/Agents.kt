@@ -72,7 +72,7 @@ fun AgentList(
 fun Detail(
     history: Timeline, dashboard: Dashboard, online: Boolean, connection: String, reply: String,
     busy: Boolean, retry: Boolean, error: String?, edit: (String) -> Unit, send: () -> Unit,
-    stop: (String) -> Unit, refresh: () -> Unit, back: () -> Unit,
+    stop: (String) -> Unit, refresh: () -> Unit, back: () -> Unit, review: () -> Unit,
 ) {
     val agent = history.agent
     var confirming by remember(agent.runId, agent.state.canStop) { mutableStateOf(false) }
@@ -112,6 +112,14 @@ fun Detail(
         item(key = "actions") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
+                if (agent.projectId == REVIEW_PROJECT) {
+                    Caption("Synthetic · ${agent.environmentId.orEmpty()} · ${profileLabel(agent.executionProfileId)}")
+                    if (history.canReview(dashboard.health)) {
+                        OutlinedButton(onClick = review, enabled = online && !busy, modifier = Modifier.fillMaxWidth()) {
+                            Text("Review changes")
+                        }
+                    }
+                }
                 when {
                     history.canFollowUp -> {
                         HorizontalDivider()

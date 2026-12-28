@@ -3,10 +3,13 @@ package dev.relay.app
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -43,13 +46,51 @@ class ScreensTest {
         launch.assertIsNotEnabled()
     }
 
+    @Test fun settledDemoRequiresAllPagesAndExplicitConfirmationToApprove() {
+        val demo = agent.copy(projectId = REVIEW_PROJECT, state = RunState.succeeded,
+            executionProfileId = "demo-write", environmentId = "python-demo")
+        val mock = dashboard.copy(health = Health(1, "mock", listOf("review_fixture")))
+        val file = FileChange("first.txt", "modified", "100644", "100644", 1, 1, false, false, "-old\n+new")
+        val first = ChangePage("a", "r", "a".repeat(64), REVIEW_PROJECT, "python-demo", "demo-write",
+            "base", "relay/a", "tip", null, true, "passed", CheckpointStatus("verified", "demo", now),
+            emptyList(), "Demo proposal", 2, 2, 2, true, emptyList(), listOf(file), 0, 1, null)
+        val second = first.copy(files = listOf(file.copy(path = "second.txt")), offset = 1, nextOffset = null)
+        val review = mutableStateOf<ReviewState?>(null)
+        var submitted: ReviewRequest? = null
+        compose.setContent {
+            RelayTheme {
+                val state = review.value
+                if (state == null) {
+                    Detail(Timeline(demo, settledRun = "r"), mock, true, "Live", "More", false, false, null,
+                        {}, {}, {}, {}, {}, { review.value = ReviewState().merge(demo, first) })
+                } else {
+                    Review(state, "Demo", true, "Live", false, {}, { review.value = state.merge(demo, second) },
+                        { confirmed, decision -> submitted = confirmed.request(decision, true) }, {}, {})
+                }
+            }
+        }
+        compose.onNodeWithText("Review changes").performScrollTo().performClick()
+        val list = compose.onNode(hasScrollToIndexAction())
+        list.performScrollToNode(hasText("Approve"))
+        compose.onNodeWithText("Approve").assertIsNotEnabled()
+        list.performScrollToNode(hasText("Load more files", substring = true))
+        compose.onNodeWithText("Load more files", substring = true).performScrollTo().performClick()
+        list.performScrollToNode(hasText("Approve"))
+        compose.onNodeWithText("Approve").performClick()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.runOnIdle { assertNull(submitted) }
+        compose.onNodeWithText("Approve").performClick()
+        compose.onNodeWithText("Record decision").performClick()
+        compose.runOnIdle { assertEquals(ReviewRequest("r", first.revision, "approve", "Demo proposal"), submitted) }
+    }
+
     @Test fun stopNeedsConfirmationAndFollowUpWaitsForSettlement() {
         val history = mutableStateOf(Timeline(agent))
         var stopped: String? = null
         compose.setContent {
             RelayTheme {
                 Detail(history.value, dashboard, true, "Live", "More", false, false, null,
-                    {}, {}, { stopped = it }, {}, {})
+                    {}, {}, { stopped = it }, {}, {}, {})
             }
         }
         compose.onNodeWithText("Stop").performClick()

@@ -1,6 +1,6 @@
-# Relay for Android · Phase 1
+# Relay for Android · Scratch and synthetic review
 
-Standalone Kotlin / Compose client for a single private Relay v1 host. The host owns the agents. This app only provides **Agents**, **New agent**, **Agent detail** and **Settings**. There is no embedded VPN, provider integration, shell, writable workspace or background service.
+Standalone Kotlin / Compose client for a single private Relay v1 host. The host owns the agents. This app provides **Agents**, **New agent**, **Agent detail**, **Settings** and an opt-in **Review changes** screen for mock data. There is no embedded VPN, provider integration, shell, writable workspace or background service.
 
 ## Build
 
@@ -49,9 +49,13 @@ This APK contains the workstation's tailnet IPv4, **not a token**. Don't distrib
 
 The saved origin and token are one AES-256-GCM record in app-private no-backup storage, encrypted with an Android Keystore key. The app disables redirects, backups and screen capture. REST and WebSocket upgrades use `Authorization: Bearer …` headers only and no request logging. TLS validation is unchanged for HTTPS; HTTP in the opt-in debug build relies on Tailscale for encryption. Don't place secrets in prompts, Gradle properties, URLs or source files.
 
-## Planned Phase 2 workflow
+## Phase 2E · Synthetic review
 
-Not in this APK. The phone will select a host-registered project, environment and enforced profile, not supply a path, clone URL or SSH credential. Review will show the destination branch, files, diffs, test results and recovery status. **Commit Only**, **Commit & Push** and **Keep Working** are distinct decisions; a local commit must not be shown as pushed. See [ADR 0002](../docs/adr/0002-sandbox-recovery-and-git.md) and the [Phase 2 handoff](../PHASE-2-HANDOFF.md).
+Only an authenticated mock advertising `review_fixture` offers **Greetings · review demo**. See the [separate mock walkthrough](../docs/review-demo.md). On **New agent** select the project, an offered environment and profile, the mock model and a test prompt. These are examples, not execution permissions: **Demo write** shows simulated changes, **Demo read** shows none. Choose Python for an approvable example, Assets for blocked approval. No real tests, Git activity or backups take place.
+
+After successful settlement, open **Review changes** from detail. Check the agent branch, base, tip, simulated tests, checkpoint and excluded paths. Expand the ID row or individual files. Load the remaining pages, inspect the changes and edit the proposed message. **Approve** requires a nonblank proposal, every page loaded and the host's approval checks. **Reject**, **Request changes** and **Keep working** also require confirmation. Each records a single decision for that revision, retains work and sends no prompt. Back returns to the same detail and draft. Send a follow-up separately to get a new review.
+
+Rotation and same-revision refresh preserve the proposal, loaded files and any ambiguous request key within the open agent. After disconnect, retry the connection and check the receipt. A changed run or revision invalidates the draft and confirmation. A conflict requires an explicit refresh and inspection, never automatic resubmission. No local disk cache of reviews. **Commit Only** and **Commit & Push** are future actions requiring separate confirmation, not meanings of Approve. See [ADR 0002](../docs/adr/0002-sandbox-recovery-and-git.md).
 
 ## Planned QR code pairing
 
@@ -65,13 +69,13 @@ Keep manual entry available if camera access is denied or the workstation is rem
 
 ## Client behavior and limits
 
-- `RelayApi.kt` builds all routes under `/api/v1`. Launch sends `executionProfileId: "scratch"`. Launch and follow-up use independent UUID `Idempotency-Key` values, reused for unchanged retries. Edits can start another run. No automatic command resubmission. Cancel sends an empty POST with **`X-Relay-Run-Id: <confirmed run UUID>`**, no idempotency key. The server must atomically reject a stale run ID; the local check alone cannot close the race.
+- `RelayApi.kt` builds all routes under `/api/v1`. The scratch launch body stays unchanged (`executionProfileId: "scratch"`, no environment). Launch, follow-up and review use independent UUID `Idempotency-Key` values, reused for unchanged retries. Edits can start another run. No automatic command resubmission. Cancel sends an empty POST with **`X-Relay-Run-Id: <confirmed run UUID>`**, no idempotency key. The server must atomically reject a stale run ID; the local check alone cannot close the race.
 - The list refreshes in the foreground every 15 seconds and shows the last in-memory snapshot when disconnected. Counts cover the first 50 agents only. Forms and pending keys survive rotation, not process death. Follow-up drafts and retries are scoped to the open detail. Check host history before reissuing a request of uncertain outcome after leaving or restarting.
 - Detail fetches the agent snapshot, replays `/agents/{id}/events?after=N` as needed and opens `/events?agentId=…&after=N` over WSS (WS for the debug tunnel) without a subscription message. Only contiguous applied sequences advance the cursor, not `latestSeq`. Duplicates are ignored; gaps, overflow and disconnects trigger resync with backoff and jitter. Foreground return reconnects; reopening detail starts at zero. Authentication failures require manual retry or new credentials.
 - No on-disk event cache. The timeline retains 250 entries, limits displayed text per entry to 32,768 characters, and replaces streamed deltas with completed text. REST responses are limited to 4 MiB; WS text frames over 512 Ki characters are rejected after receipt. Requires replayable history from sequence 1; no pruned-history reset protocol in this phase.
 
 ## Checks
 
-JVM fixtures intercept requests without network I/O and cover origin/auth policy, v1 routes and bodies, UUID retries, cancel headers, prompt limits, safe errors, event ordering, delta replacement and run gating. Compose device tests use deterministic data for launch validation, stop confirmation and settlement. Device tests also check Android's cleartext policy. For the opt-in socket binding test run `./gradlew -PrelayTailnetIp="$ip" -Pandroid.testInstrumentationRunnerArguments.relayCheckVpn=true :app:connectedDebugAndroidTest` with the phone unlocked and Tailscale connected; it creates a VPN socket without contacting a host. `PreviewAgents` uses fixture data only.
+JVM fixtures intercept requests without network I/O and cover origin/auth policy, v1 routes and bodies, UUID retries, cancel headers, prompt limits, safe errors, event ordering, delta replacement, run gating, demo selection, paginated review, stale changes and receipts. Compose device tests use deterministic data for launch validation, stop confirmation, settlement and the confirmed review flow. `./gradlew --offline :app:assembleDebugAndroidTest` builds the test APK without running it. Device tests also check Android's cleartext policy. For the opt-in socket binding test run `./gradlew -PrelayTailnetIp="$ip" -Pandroid.testInstrumentationRunnerArguments.relayCheckVpn=true :app:connectedDebugAndroidTest` with the phone unlocked and Tailscale connected; it creates a VPN socket without contacting a host. `PreviewAgents` uses fixture data only.
 
 For a device smoke test, use a **mock** host first: verify bad credentials fail, launch two scratch sessions, rotate and background the phone during output, then reopen and check for missing or duplicated text. Confirm follow-up reaches only the selected settled session. Dismiss Stop once, then confirm it; verify the server rejects stale run IDs and the UI reflects the actual outcome. Check token persistence after app restart and clearing via Settings. A real Pi smoke test is separate and requires operator approval.

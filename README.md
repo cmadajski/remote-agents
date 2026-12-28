@@ -2,7 +2,9 @@
 
 Private, single-user Android client and Fedora supervisor for Pi agents. **Scratch milestone, not for real repositories.** Agents live on the host; closing the phone doesn't cancel them. The daemon defaults to a deterministic mock and only listens on `127.0.0.1:8080`.
 
-**Phase 2D:** [scoped coding tools](docs/coding-tools.md) passed scripted Pi RPC tests in real rootless Podman on [synthetic Git workspaces](docs/project-workspaces.md) with [verified recovery points](docs/recovery.md). This was a developer-account test, not a service deployment. The daemon still enables only `scratch`. Next: Android review. See the [session handoff](PHASE-2-HANDOFF.md) and [workspace, recovery and Git design](docs/adr/0002-sandbox-recovery-and-git.md). The planned workflow is to register an existing desktop clone, protect isolated agent edits with local checkpoints, then review, commit and explicitly push a separate branch to GitHub from the Pixel. No repository browser or clone-on-demand.
+**Phase 2E:** the [synthetic review walkthrough](docs/review-demo.md) pairs a separate `npm run review-demo` mock with native Android project, environment and profile selection, paginated diffs, simulated test and checkpoint status, an editable proposal and revision-bound decisions. **No commits, pushes or real project access.** `npm start` and Pi still offer only `scratch`. Back up existing state before [SQLite schema upgrades](docs/runbook.md#recovery-and-rollback).
+
+The separate [scoped coding proof](docs/coding-tools.md) passed scripted Pi RPC tests in real rootless Podman on [synthetic Git workspaces](docs/project-workspaces.md) with [verified recovery points](docs/recovery.md). This was a developer-account test, not a service deployment or a data source for the review mock. See the [session handoff](PHASE-2-HANDOFF.md) and [workspace, recovery and Git design](docs/adr/0002-sandbox-recovery-and-git.md) for the planned explicit commit and push workflow.
 
 ## Local quickstart
 
@@ -31,7 +33,7 @@ Use the [local walkthrough](docs/runbook.md) to launch and replay a task. Stop w
 ## What's here
 
 - [Server](server/): authenticated project/model catalog, idempotent launch and follow-up, two workers plus bounded queue, cancellation, SQLite history, ordered WebSocket replay and interruption recovery.
-- [Android](android/README.md): HTTPS by default, Keystore-protected token, dark Compose list, launch and agent detail. Requires JDK 17 and SDK 36. For a personal debug build without certificates, see [HTTP over Tailscale](docs/runbook.md#temporary-http-over-tailscale). On API 37 the operator confirmed real Pi with a scripted model: launch, tool output, background/reconnect, follow-up, parallel sessions and independent stops.
+- [Android](android/README.md): HTTPS by default, Keystore-protected token, dark Compose list, launch, agent detail and synthetic review. Requires JDK 17 and SDK 36. For a personal debug build without certificates, see [HTTP over Tailscale](docs/runbook.md#temporary-http-over-tailscale). On API 37 the operator confirmed real Pi with a scripted model: launch, tool output, background/reconnect, follow-up, parallel sessions and independent stops.
 - [Protocol](docs/api.md) · [Pi decision](docs/adr/0001-agent-backend.md) · [Security boundary](docs/security.md) · [Operator runbook](docs/runbook.md).
 
 **Planned: [QR code pairing](android/README.md#planned-qr-code-pairing).** Scan a one-time code on the workstation instead of typing a bearer token. Until then, use manual setup or [rotate a lost token over SSH](docs/runbook.md#token-recovery-over-ssh).

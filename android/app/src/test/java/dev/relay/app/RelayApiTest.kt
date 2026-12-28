@@ -131,6 +131,101 @@ class RelayApiTest {
         assertTrue("a".repeat(8000).validPrompt())
     }
 
+    @Test fun demoCatalogAndLaunchRequireKnownBindings() = runBlocking {
+        val launched = agent.replace("\"p\"", "\"review-demo\"")
+            .replace("\"modelId\"", "\"environmentId\":\"python-demo\",\"executionProfileId\":\"demo-write\",\"modelId\"")
+        val api = fixture { path ->
+            when (path) {
+                "/health" -> """{"version":1,"adapter":"mock","capabilities":["review_fixture"]}"""
+                "/projects" -> """{"projects":[{"id":"review-demo","name":"Synthetic",
+                    "executionProfileIds":["demo-write","shell"],"environments":[
+                    {"id":"python-demo","name":"Example"},{"id":"other","name":"Other"}]}]}"""
+                "/agents" -> launched
+                else -> error("Unexpected route")
+            }
+        }
+        assertTrue(api.health().reviewFixture)
+        assertFalse(api.health().copy(adapter = "pi").reviewFixture)
+        val project = api.projects().single()
+        assertEquals(listOf("demo-write"), project.executionProfileIds)
+        assertEquals(listOf("python-demo"), project.environments.map { it.id })
+        val launch = Launch("review-demo", "m", "Review", "demo-write", "python-demo")
+        assertTrue(project.accepts(launch))
+        assertFalse(project.accepts(launch.copy(environmentId = "assets-demo")))
+        assertFalse(project.accepts(launch.copy(executionProfileId = "demo-read")))
+        assertEquals("python-demo", api.launch(Submission(launch)).environmentId)
+        val payload = Buffer().apply { requests.last().body!!.writeTo(this) }.readUtf8()
+        assertEquals(Json.parseToJsonElement("""{"projectId":"review-demo","modelId":"m","prompt":"Review",
+            "executionProfileId":"demo-write","environmentId":"python-demo"}"""), Json.parseToJsonElement(payload))
+        for (bad in listOf(launch.copy(environmentId = null), launch.copy(executionProfileId = "shell"),
+            launch.copy(projectId = "scratch"), launch.copy(environmentId = "other"))) {
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { api.launch(Submission(bad)) } }
+        }
+        assertEquals(4, requests.size)
+    }
+
+    private val revision = "a".repeat(64)
+    private val reviewPage = """{
+        "agentId":"a1","runId":"r","revision":"$revision","projectId":"review-demo",
+        "executionProfileId":"demo-write","environmentId":"python-demo","synthetic":true,
+        "base":"simulated:${"b".repeat(40)}","tip":"simulated:${"c".repeat(64)}","branch":"relay/a1","destination":null,
+        "checkpoint":{"status":"verified","id":"demo","timestamp":"2026-01-02T01:02:03Z"},"tests":"passed",
+        "excluded":[],"suggestedMessage":"Fix","totalFiles":4,"additions":4,"deletions":0,"blockers":[],
+        "canApprove":true,"files":[{"path":"a.txt","kind":"added","oldMode":null,"newMode":"100644",
+        "additions":1,"deletions":0,"binary":false,"truncated":false,"diff":"+Example\n"}],
+        "offset":3,"nextOffset":null,"review":null}
+    """.trimIndent()
+
+    @Test fun paginatedDiffAndExactDecisionRetryAreAuthenticated() = runBlocking {
+        val api = fixture { path ->
+            when (path) {
+                "/agents/a1/changes?offset=3&revision=$revision" -> reviewPage
+                "/agents/a1/review" -> """{"agentId":"a1","runId":"r","revision":"$revision","decision":"approve",
+                    "commitMessage":"New\n🌊","recordedAt":"2026-01-02T01:02:03Z"}"""
+                else -> error("Unexpected route")
+            }
+        }
+        val page = api.changes("a1", 3, revision)
+        assertEquals("+Example\n", page.files.single().diff)
+        assertNull(page.nextOffset)
+        val submission = Submission(ReviewRequest(page.runId, revision, "approve", "New\n🌊"))
+        val result = api.review("a1", submission)
+        assertEquals(result, api.review("a1", submission.forRequest(submission.body.copy())))
+        assertNotEquals(submission.key, submission.forRequest(submission.body.copy(decision = "reject")).key)
+        assertTrue(requests.all { it.header("Authorization") == "Bearer test-only" })
+        requests.drop(1).forEach { request ->
+            assertEquals("POST", request.method)
+            assertEquals(submission.key.toString(), request.header("Idempotency-Key"))
+            val actual = Buffer().apply { request.body!!.writeTo(this) }.readUtf8()
+            assertEquals(Json.parseToJsonElement("""{"runId":"r","revision":"$revision","decision":"approve",
+                "commitMessage":"New\n🌊"}"""), Json.parseToJsonElement(actual))
+        }
+    }
+
+    @Test fun failClosedOnStaleOrMismatchedReviewResponses() {
+        val conflict = fixture(409) { """{"code":"stale_review","message":"Refresh"}""" }
+        val failure = assertThrows(HttpFailure::class.java) { runBlocking { conflict.changes("a1") } }
+        assertEquals("stale_review", failure.code)
+        for ((from, to) in listOf("\"a1\"" to "\"a2\"", revision to "f".repeat(64), "relay/a1" to "main",
+            "\"destination\":null" to "\"destination\":\"external\"", "\"synthetic\":true" to "\"synthetic\":false",
+            "\"truncated\":false" to "\"truncated\":true", "passed" to "failed", "verified" to "missing",
+            "\"offset\":3" to "\"offset\":0", "\"totalFiles\":4" to "\"totalFiles\":99")) {
+            val api = fixture { reviewPage.replace(from, to) }
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { api.changes("a1", 3, revision) } }
+        }
+        val badReceipt = fixture { """{"agentId":"a1","runId":"r","revision":"$revision","decision":"approve",
+            "commitMessage":"Different","recordedAt":"2026-01-02T01:02:03Z"}""" }
+        val body = ReviewRequest("r", revision, "approve", "Fix")
+        assertThrows(IllegalArgumentException::class.java) { runBlocking { badReceipt.review("a1", Submission(body)) } }
+        requests.clear()
+        assertThrows(IllegalArgumentException::class.java) { runBlocking { badReceipt.changes("a1", 3) } }
+        for (invalid in listOf(body.copy(decision = "push"), body.copy(commitMessage = "a\u202eb"),
+            body.copy(commitMessage = " "), body.copy(commitMessage = "a".repeat(1025)), body.copy(revision = "../"))) {
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { badReceipt.review("a1", Submission(invalid)) } }
+        }
+        assertTrue(requests.isEmpty())
+    }
+
     @Test fun safeErrorMessages() {
         val api = fixture(401) { """{"code":"unauthorized","message":"Bearer test-only"}""" }
         val failure = assertThrows(HttpFailure::class.java) { runBlocking { api.health() } }

@@ -11,11 +11,13 @@ import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class Screen { Loading, Settings, Agents, NewAgent, Detail }
+enum class Screen { Loading, Settings, Agents, NewAgent, Detail, Review }
 
 data class Dashboard(
     val agents: List<Agent> = emptyList(),
@@ -24,17 +26,18 @@ data class Dashboard(
     val projects: List<Project> = emptyList(),
     val models: List<Model> = emptyList(),
 ) {
-    fun project(id: String) = projects.find { it.id == id }?.name ?: id
+    val availableProjects = projects.filter { it.id != REVIEW_PROJECT || health?.reviewFixture == true }
+    fun project(id: String) = availableProjects.find { it.id == id }?.name ?: id
     fun model(id: String) = models.find { it.id == id }?.name ?: id
     fun accepts(draft: Launch) = draft.prompt.validPrompt() &&
-        projects.any { it.id == draft.projectId && "scratch" in it.executionProfileIds } &&
-        models.any { it.id == draft.modelId }
+        availableProjects.any { it.accepts(draft) } && models.any { it.id == draft.modelId }
 }
 
 class RelayViewModel(application: Application) : AndroidViewModel(application) {
     private val store = CredentialStore(application)
     private var api: RelayApi? = null
     private var monitor: Job? = null
+    private var pageRead: Job? = null
     private var foreground = false
     private var launchAttempt by mutableStateOf<Submission<Launch>?>(null)
     private var replyAttempt by mutableStateOf<Submission<FollowUp>?>(null)
@@ -44,6 +47,8 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     var dashboard by mutableStateOf(Dashboard())
         private set
     var timeline by mutableStateOf<Timeline?>(null)
+        private set
+    internal var review by mutableStateOf(ReviewState())
         private set
     var online by mutableStateOf(false)
         private set
@@ -75,12 +80,13 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setForeground(started: Boolean) {
         foreground = started
-        refresh()
+        reconnect()
     }
 
     private fun navigate(next: Screen) {
         screen = next
         error = null
+        review = ReviewState()
         if (next != Screen.Detail) {
             timeline = null
             reply = ""
@@ -89,7 +95,14 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
         refresh()
     }
 
-    fun back() { if (!busy && api != null) navigate(Screen.Agents) }
+    fun back() {
+        if (busy || api == null) return
+        if (screen == Screen.Review) {
+            cancelPageRead()
+            screen = Screen.Detail // Keep this agent's stream, cursor and follow-up draft.
+        } else navigate(Screen.Agents)
+    }
+
     fun settings() = navigate(Screen.Settings)
     fun newAgent() = navigate(Screen.NewAgent)
 
@@ -98,16 +111,25 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
         navigate(Screen.Detail)
     }
 
-    // Monitoring follows the visible screen. Commands have their own lifetime through rotation.
     fun refresh() {
+        if (screen == Screen.Review) {
+            if (busy) return
+            if (review.stale != null) review = ReviewState()
+        }
+        reconnect()
+    }
+
+    // Detail and review share a monitor. Commands have their own lifetime through rotation.
+    private fun reconnect() {
         monitor?.cancel()
+        cancelPageRead()
         online = false
         connection = "Connecting…"
         val client = api ?: return
         if (!foreground) return
         monitor = viewModelScope.launch {
             when (screen) {
-                Screen.Detail -> watch(client, checkNotNull(timeline).agent.id)
+                Screen.Detail, Screen.Review -> watch(client, checkNotNull(timeline).agent.id)
                 Screen.Agents, Screen.NewAgent -> poll(client)
                 else -> Unit
             }
@@ -119,6 +141,7 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
         while (true) {
             try {
                 val health = client.health()
+                if (health != dashboard.health) loadCatalog = true
                 val projects = if (loadCatalog) client.projects() else dashboard.projects
                 val models = if (loadCatalog) client.models() else dashboard.models
                 val agents = client.agents()
@@ -129,6 +152,7 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
                 online = false
                 connection = e.userMessage()
                 if (e is HttpFailure && e.authentication) return
@@ -143,27 +167,32 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 connection = "Replaying events…"
                 val snapshot = client.agent(id)
-                timeline = checkNotNull(timeline).snapshot(snapshot)
+                if (snapshot.projectId == REVIEW_PROJECT) dashboard = dashboard.copy(health = client.health())
+                updateTimeline(checkNotNull(timeline).snapshot(snapshot))
                 while (!checkNotNull(timeline).caughtUp) {
                     val cursor = checkNotNull(timeline).cursor
                     val page = client.events(id, cursor)
                     val next = page.events.fold(checkNotNull(timeline), Timeline::apply)
                     if (next.cursor == cursor) throw SequenceGap()
-                    timeline = next
+                    updateTimeline(next)
                 }
                 connection = "Connecting stream…"
                 client.stream(id, checkNotNull(timeline).cursor).collect { event ->
+                    currentCoroutineContext().ensureActive()
                     if (event == null) {
                         online = true
                         connection = "Live"
+                        if (screen == Screen.Review) loadChanges()
                     } else {
-                        timeline = checkNotNull(timeline).apply(event)
+                        updateTimeline(checkNotNull(timeline).apply(event))
                         backoff = 1_000L
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                cancelPageRead()
                 online = false
                 connection = if (e is SequenceGap) "Missing events." else e.userMessage()
                 if (e is HttpFailure && e.authentication) return
@@ -171,6 +200,93 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                 delay(backoff + Random.nextLong(backoff / 2))
                 backoff = (backoff * 2).coerceAtMost(30_000L)
             }
+        }
+    }
+
+    private fun updateTimeline(next: Timeline) {
+        val before = checkNotNull(timeline).agent
+        timeline = next
+        val agent = next.agent
+        if (before.runId != agent.runId || before.state != agent.state || before.projectId != agent.projectId ||
+            before.executionProfileId != agent.executionProfileId || before.environmentId != agent.environmentId
+        ) {
+            if (screen != Screen.Review) review = ReviewState()
+            else if (review.loading || review.changes != null) {
+                cancelPageRead()
+                review = ReviewState(stale = STALE_REVIEW)
+            }
+        }
+    }
+
+    fun openReview() {
+        if (screen != Screen.Detail || !online || busy || timeline?.canReview(dashboard.health) != true) return
+        screen = Screen.Review
+        loadChanges()
+    }
+
+    private fun cancelPageRead() {
+        pageRead?.cancel()
+        pageRead = null
+        if (review.loading) review = review.copy(loading = false)
+    }
+
+    fun loadMore() = loadChanges(more = true)
+
+    private fun loadChanges(more: Boolean = false) {
+        val history = timeline ?: return
+        if (screen != Screen.Review || !online || busy || review.loading || review.stale != null) return
+        if (!history.canReview(dashboard.health)) {
+            review = ReviewState(stale = "Review unavailable. Return to the agent to check the current run.")
+            return
+        }
+        val current = review.changes
+        val offset = if (more) current?.nextOffset ?: return else 0
+        val revision = if (more) current?.revision else null
+        review = review.copy(loading = true)
+        pageRead = viewModelScope.launch {
+            try {
+                val page = checkNotNull(api).changes(history.agent.id, offset, revision)
+                ensureActive()
+                review = review.merge(history.agent, page)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ensureActive() // A late HTTP error must not affect the new screen or run.
+                reviewFailure(e)
+            }
+        }
+    }
+
+    private fun reviewFailure(error: Exception) {
+        if (error is HttpFailure && error.status == 409) {
+            review = review.conflict(error.code)
+        } else {
+            // Don't let an open stream mask denied access or an ambiguous POST. Retry
+            // reauthenticates and checks for a receipt; it never repeats the decision.
+            monitor?.cancel()
+            online = false
+            connection = error.userMessage()
+            review = review.copy(loading = false)
+        }
+    }
+
+    fun editMessage(value: String) {
+        if (screen == Screen.Review && !busy && review.editable(online)) review = review.copy(message = value)
+    }
+
+    internal fun decide(confirmed: ReviewState, decision: Decision) = command {
+        if (screen != Screen.Review || timeline?.canReview(dashboard.health) != true) return@command
+        val attempt = review.submission(confirmed, decision, online) ?: return@command
+        val changes = checkNotNull(confirmed.changes)
+        review = confirmed.copy(attempt = attempt)
+        try {
+            val receipt = checkNotNull(api).review(changes.agentId, attempt)
+            // A new run can overtake either a receipt or an error on the live stream.
+            if (review.attempt === attempt) review = ReviewState(changes.copy(review = receipt), receipt.commitMessage)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (review.attempt === attempt) reviewFailure(e)
         }
     }
 
@@ -232,14 +348,14 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
 
     fun followUp() = command {
         val current = timeline ?: return@command
-        if (!online || !current.canFollowUp || !reply.validPrompt()) return@command
+        if (screen != Screen.Detail || !online || !current.canFollowUp || !reply.validPrompt()) return@command
         val submission = replyAttempt.forRequest(FollowUp(reply))
         replyAttempt = submission
         val snapshot = checkNotNull(api).followUp(current.agent.id, submission)
         replyAttempt = null
         reply = ""
         // Events may already have overtaken the POST response.
-        timeline = checkNotNull(timeline).snapshot(snapshot)
+        updateTimeline(checkNotNull(timeline).snapshot(snapshot))
         refresh()
     }
 
@@ -247,7 +363,7 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
         val current = timeline ?: return@command
         if (!online || !current.caughtUp || !current.agent.state.canStop || current.agent.runId != confirmedRun) return@command
         val snapshot = checkNotNull(api).cancel(current.agent.id, confirmedRun)
-        timeline = checkNotNull(timeline).snapshot(snapshot)
+        updateTimeline(checkNotNull(timeline).snapshot(snapshot))
         refresh()
     }
 }

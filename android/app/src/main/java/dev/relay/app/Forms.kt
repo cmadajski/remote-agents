@@ -91,6 +91,16 @@ fun Prompt(label: String, value: String, enabled: Boolean, change: (String) -> U
     )
 }
 
+internal fun Launch.chooseProject(id: String) = if (projectId == id) this else copy(
+    projectId = id, executionProfileId = if (id == REVIEW_PROJECT) "" else "scratch", environmentId = null,
+)
+
+internal fun profileLabel(id: String) = when (id) {
+    "demo-read" -> "Demo read · no edits"
+    "demo-write" -> "Demo write · simulated edits"
+    else -> id
+}
+
 @Composable
 fun NewAgent(
     dashboard: Dashboard, origin: String, online: Boolean, connection: String, draft: Launch,
@@ -102,12 +112,27 @@ fun NewAgent(
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Connection(connection, online, refresh)
         Text(origin, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium)
-        Caption("${dashboard.health?.label.orEmpty()} · Throwaway scratch only. No writable project workspace.", color = Attention)
-        if (online && (dashboard.projects.isEmpty() || dashboard.models.isEmpty())) {
-            Text("The host must offer a scratch project and a model.")
+        val projects = dashboard.availableProjects
+        val demo = projects.find { it.id == draft.projectId && it.id == REVIEW_PROJECT }
+        Caption(dashboard.health?.label.orEmpty(), color = Attention)
+        if (online && (projects.isEmpty() || dashboard.models.isEmpty())) {
+            Text("The host must offer a supported project and a model.")
         }
-        Selector("Project", dashboard.projects.map { it.id to it.name }, draft.projectId, !busy) {
-            edit(draft.copy(projectId = it))
+        Selector("Project", projects.map { it.id to it.name }, draft.projectId, !busy) {
+            edit(draft.chooseProject(it))
+        }
+        if (demo != null) {
+            Caption("Synthetic review only. No real files, commands, commits or pushes.", color = Attention)
+            Selector("Environment", demo.environments.map { it.id to it.name }, draft.environmentId.orEmpty(), !busy) {
+                edit(draft.copy(environmentId = it))
+            }
+            Selector("Profile", demo.executionProfileIds.map { it to profileLabel(it) }, draft.executionProfileId, !busy) {
+                edit(draft.copy(executionProfileId = it))
+            }
+        } else if (draft.projectId == REVIEW_PROJECT) {
+            Caption("Demo unavailable. Choose another project.", color = Attention)
+        } else {
+            Caption("Throwaway scratch. No writable project workspace.")
         }
         Selector("Model", dashboard.models.map { it.id to it.name }, draft.modelId, !busy) {
             edit(draft.copy(modelId = it))
