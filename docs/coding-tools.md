@@ -37,6 +37,8 @@ Paths are ASCII, relative, up to 256 characters and 16 components; no hidden nam
 
 Stop does not undo changes. After confirmed teardown capture a final point on success, failure, cancellation or Pi interruption. An interrupted point blocks reuse. A failed capture, unexpected read-only change, new exclusions or uncertain cleanup blocks subsequent writers. Never traverse a possibly active mount for a snapshot. No automatic retry or reattachment.
 
+For the separate [Phase 2F proof](publication.md), the final checkpoint now records the terminal `project_test` status (`passed`, `failed` or `not_run`). Publication of a `project-write` fixture requires success and a passed test on that same final point; an earlier turn's test does not carry over. The publication suite uses the Podman double only. No Git tool or permission is available to Pi.
+
 ## Real integration — developer account only
 
 The operator approved one run at `0b5e5a4`. Preflight confirmed Podman 6.2.1, local rootless operation, SELinux enforcing, seccomp, systemd cgroup v2 controllers and the [2A image](sandbox-probe.md) already present for Linux/amd64. There were no prior coding containers or fixture roots. Exact command from the repository root (**fresh approval required to repeat**):

@@ -12,6 +12,8 @@ For [Phase 2D](coding-tools.md), use `(cd server && RELAY_TEST_PI="$(command -v 
 
 For [Phase 2E](review-demo.md), use `(cd server && node --test test/review*.test.ts)` for synthetic diffs, authenticated review, migration, stale decisions and restart. `npm run review-demo` is an optional **separate mock** walkthrough, not a service flag or a real project provider. Normal `npm start` does not expose these routes.
 
+For [Phase 2F](publication.md), `(cd server && node --test test/publication.test.ts)` exercises verified commits, rejected pushes and explicit retry with real Git, synthetic bundles and **only temporary local bare destinations**. Included in `npm test`. No daemon, network transport, credential, Podman or GitHub access. Never substitute a user repo or reuse a 2E review receipt.
+
 ## Local exercise
 
 With the mock running, use a second private Bash terminal with `curl`, `uuidgen` and `jq`. Keep shell tracing off. Read the Relay token interactively; do not put it on a command line or in a URL.

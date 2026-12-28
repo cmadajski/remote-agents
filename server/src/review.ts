@@ -261,23 +261,7 @@ export function buildReview(agent: Agent, source = fixtureSource(agent)) {
   if (timestamp !== null) label(timestamp);
   const checkpoint = { status, id, timestamp };
 
-  const budget = { bytes: 512 * 1024, cells: 2 * 1024 * 1024 };
-  const before = index(source.before, budget), after = index(source.after, budget);
-  const paths = [...new Set([...before.keys(), ...after.keys()])].sort();
-  const excluded = exclusions(source.excluded, paths);
-  const files = [];
-  let additions = 0, deletions = 0;
-  for (const path of paths) {
-    if (excluded.some(e => path === e.path || path.startsWith(e.path + '/'))) continue;
-    const a = before.get(path), b = after.get(path);
-    if (a && b && a.mode === b.mode && a.data.equals(b.data)) continue;
-    requireValid(files.length < maxFiles);
-    const kind: 'added' | 'deleted' | 'modified' = !a ? 'added' : !b ? 'deleted' : 'modified';
-    const delta = changes(path, a, b, budget);
-    files.push({ path, kind, oldMode: a?.mode ?? null, newMode: b?.mode ?? null, ...delta });
-    additions += delta.additions;
-    deletions += delta.deletions;
-  }
+  const { files, additions, deletions, excluded } = compareFiles(source);
 
   const blockers = [];
   if (!files.length) blockers.push('No changes to review.');
@@ -304,3 +288,26 @@ export function buildReview(agent: Agent, source = fixtureSource(agent)) {
 }
 
 export type ReviewSnapshot = ReturnType<typeof buildReview>;
+
+// Shared renderer only. Publication uses verified Git/checkpoint inputs and a
+// separate action-specific revision; the mock view is never an authorization.
+export function compareFiles(source: Pick<ReviewSource, 'before' | 'after' | 'excluded'>) {
+  const budget = { bytes: 512 * 1024, cells: 2 * 1024 * 1024 };
+  const before = index(source.before, budget), after = index(source.after, budget);
+  const paths = [...new Set([...before.keys(), ...after.keys()])].sort();
+  const excluded = exclusions(source.excluded, paths);
+  const files = [];
+  let additions = 0, deletions = 0;
+  for (const path of paths) {
+    if (excluded.some(e => path === e.path || path.startsWith(e.path + '/'))) continue;
+    const a = before.get(path), b = after.get(path);
+    if (a && b && a.mode === b.mode && a.data.equals(b.data)) continue;
+    requireValid(files.length < maxFiles);
+    const kind: 'added' | 'deleted' | 'modified' = !a ? 'added' : !b ? 'deleted' : 'modified';
+    const delta = changes(path, a, b, budget);
+    files.push({ path, kind, oldMode: a?.mode ?? null, newMode: b?.mode ?? null, ...delta });
+    additions += delta.additions;
+    deletions += delta.deletions;
+  }
+  return { files, additions, deletions, excluded };
+}

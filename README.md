@@ -2,13 +2,15 @@
 
 Private, single-user Android client and Fedora supervisor for Pi agents. **Scratch milestone, not for real repositories.** Agents live on the host; closing the phone doesn't cancel them. The daemon defaults to a deterministic mock and only listens on `127.0.0.1:8080`.
 
-**Phase 2E:** the [synthetic review walkthrough](docs/review-demo.md) pairs a separate `npm run review-demo` mock with native Android project, environment and profile selection, paginated diffs, simulated test and checkpoint status, an editable proposal and revision-bound decisions. **No commits, pushes or real project access.** `npm start` and Pi still offer only `scratch`. Back up existing state before [SQLite schema upgrades](docs/runbook.md#recovery-and-rollback).
+**Phase 2F:** the [host-side Git proof](docs/publication.md) creates reviewed commits and pushes only to disposable **local bare repositories**. It checks every outgoing change and retries rejected pushes with the original commit, on fresh confirmation. No GitHub, real project access, daemon or Android publishing.
+
+The [Phase 2E synthetic review walkthrough](docs/review-demo.md) pairs a separate `npm run review-demo` mock with native Android project, environment and profile selection, paginated diffs, simulated test and checkpoint status, an editable proposal and revision-bound decisions. Those receipts cannot publish anything. `npm start` and Pi still offer only `scratch`. Back up existing state before [SQLite schema upgrades](docs/runbook.md#recovery-and-rollback).
 
 The separate [scoped coding proof](docs/coding-tools.md) passed scripted Pi RPC tests in real rootless Podman on [synthetic Git workspaces](docs/project-workspaces.md) with [verified recovery points](docs/recovery.md). This was a developer-account test, not a service deployment or a data source for the review mock. See the [session handoff](PHASE-2-HANDOFF.md) and [workspace, recovery and Git design](docs/adr/0002-sandbox-recovery-and-git.md) for the planned explicit commit and push workflow.
 
 ## Local quickstart
 
-Linux, Node **24.18+ (24.x)** and `/usr/bin/git`. No Android tooling, provider credentials, Pi installation or Tailscale required for the default tests.
+Linux, Node **24.18+ (24.x)** and `/usr/bin/git`. No Android tooling, provider credentials, Pi installation or Tailscale required for the default tests. `npm test` includes real Git pushes between temporary local fixtures, never from this checkout or to an external remote.
 
 ```sh
 cd server

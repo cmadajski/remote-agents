@@ -49,6 +49,8 @@ agents/<UUID>/record.json                    v2 binding, published after baselin
 
 [Phase 2D](coding-tools.md) reuses this exclusive lease and checkpoint format with a v3 workspace binding, verified snapshots after dynamic writes and a final record of whether Pi history is required. An interrupted Pi outcome blocks reuse even after clean container removal. If cleanup is uncertain, do not capture an active tree: preserve `writer/container.json` and follow the 2D inspection procedure first.
 
+[Phase 2F publication](publication.md) shares the same writer marker but never appends checkpoints. It verifies the current tree against an immutable successful final point, and stores a separate per-workspace ledger outside `files/`. A new scoped final checkpoint also records the bounded terminal test outcome. Missing historical test status is not a pass. The baseline remains the registered base even when the private branch advances. Restore reads neither publication records nor Git refs. An interrupted ref update or uncertain transport can leave `writer/`; keep the entire registry and destination for offline inspection.
+
 ## Offline reconciliation and non-destructive restore
 
 Use the library as in the test, with host-approved IDs only. **First establish that all previous writers are stopped**; a marker alone cannot distinguish live from dead. Never clear it because of age.

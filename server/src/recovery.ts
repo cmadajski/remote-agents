@@ -10,10 +10,11 @@ import {
 } from './project-files.ts';
 
 type Workspace = { version: number; projectId: string; agentId: string; baseCommit: string; branch: string; profile?: Profile; image?: string };
-type Target = { dir: string; repo: string; record: Workspace };
+export type Target = { dir: string; repo: string; record: Workspace };
 type Exclusion = { path: string; reason: 'secret-name' | 'generated' | 'ignored' };
 type Coverage = { files: ReturnType<typeof describe>; excluded: Exclusion[]; deleted: string[] };
-type Event = { kind: 'baseline' | 'periodic' } | { kind: 'final'; outcome: Terminal; requireHistory?: boolean };
+type Event = { kind: 'baseline' | 'periodic' } | { kind: 'final'; outcome: Terminal; requireHistory?: boolean; tests?: TestStatus };
+type TestStatus = 'passed' | 'failed' | 'not_run';
 type Manifest = Coverage & Event & { version: 1; workspace: Workspace; sequence: number; timestamp: string };
 type Point = Manifest & { id: string };
 type RecoveryState = 'ready' | 'full' | 'interrupted' | 'incomplete' | 'damaged' | 'missing' | 'changed' | 'unsafe' | 'git-unavailable';
@@ -81,7 +82,8 @@ function readPoint(target: Target, id: string, pending = false) {
       header.sequence !== Number(match[1]) || header.sequence < 1 || header.sequence > maxPoints ||
       (header.sequence === 1) !== (header.kind === 'baseline') || !['baseline', 'periodic', 'final'].includes(header.kind) ||
       (header.kind === 'final' && (!['succeeded', 'failed', 'cancelled', 'interrupted'].includes(header.outcome) ||
-        (header.requireHistory !== undefined && typeof header.requireHistory !== 'boolean'))) ||
+        (header.requireHistory !== undefined && typeof header.requireHistory !== 'boolean') ||
+        (header.tests !== undefined && !['passed', 'failed', 'not_run'].includes(header.tests)))) ||
       !Array.isArray(header.files) || !Array.isArray(header.excluded) || !Array.isArray(header.deleted) ||
       header.files.length + header.excluded.length > limits.files || header.deleted.length > limits.files) {
     throw new Error('Invalid checkpoint manifest or workspace binding.');
@@ -201,22 +203,62 @@ export interface Lease {
   prepareWrite(path: string, content: string): void;
   prepareTest(): void;
   periodic(edit?: { path: string; content: string }): void;
-  finish(outcome: Terminal, requireHistory?: boolean): void;
+  finish(outcome: Terminal, requireHistory?: boolean, tests?: TestStatus): void;
 }
 
-// Both fixed fixture batches and dynamic Pi calls hold one durable writer
-// marker until the caller proves quiescence and completes a final capture.
-export async function withLease<T>(target: Target, minimum: number, use: (lease: Lease) => Promise<T>) {
-  const { profile } = target.record;
+function acquire(target: Target) {
   const lock = join(target.dir, 'writer');
   try { fs.mkdirSync(lock, { mode: 0o700 }); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('Workspace busy or interrupted.');
     throw error;
   }
-  let release = false;
+  syncDirectory(target.dir);
+  return lock;
+}
+
+function unlock(target: Target, lock: string) {
+  fs.rmdirSync(lock);
+  syncDirectory(target.dir);
+}
+
+// A review is not a run: share the writer lock but never advance checkpoint
+// history. Once a Git or journal mutation begins, an exception must leave the
+// marker for offline inspection. Only synchronous trusted host code runs here.
+export interface PublicationGuard {
+  current(): ReturnType<typeof readPoint>;
+  begin(): void;
+}
+export function withPublicationLock<T>(target: Target, use: (guard: PublicationGuard) => T): T {
+  const lock = acquire(target);
+  let mutating = false;
   try {
-    syncDirectory(target.dir);
+    const result = use({
+      current() {
+        const log = history(target);
+        const state = checkCurrent(target, log);
+        if (state !== 'ready') throw new Error(`Recovery required: ${state}.`);
+        return readPoint(target, log.lastGood!.id);
+      },
+      begin() { requireSpace(target.dir); mutating = true; },
+    });
+    mutating = false;
+    return result;
+  } finally {
+    if (!mutating) unlock(target, lock);
+  }
+}
+
+// Both fixed fixture batches and dynamic Pi calls hold one durable writer
+// marker until the caller proves quiescence and completes a final capture.
+export async function withLease<T>(target: Target & { verifyGit(): void }, minimum: number, use: (lease: Lease) => Promise<T>) {
+  const { profile } = target.record;
+  target.verifyGit(); // preserve preflight before touching even the writer marker
+  const lock = acquire(target);
+  let release = true; // a rejected Git preflight has not touched the workspace
+  try {
+    target.verifyGit(); // re-read the publication ledger and ref under the same exclusion
+    release = false;
     const log = history(target);
     const state = checkCurrent(target, log);
     if (state !== 'ready') throw new Error(`Recovery required: ${state}.`);
@@ -275,12 +317,11 @@ export async function withLease<T>(target: Target, minimum: number, use: (lease:
         testing = true;
       },
       periodic(edit) { checkpoint({ kind: 'periodic' }, edit); requireSpace(target.dir); },
-      finish(outcome, requireHistory) { checkpoint({ kind: 'final', outcome, requireHistory }); release = true; },
+      finish(outcome, requireHistory, tests) { checkpoint({ kind: 'final', outcome, requireHistory, tests }); release = true; },
     });
   } finally {
     if (release) {
-      fs.rmdirSync(lock);
-      syncDirectory(target.dir);
+      unlock(target, lock);
     } else {
       // Even if ENOSPC prevents recording the reason, the durable lock remains.
       try { fs.mkdirSync(join(lock, 'incomplete'), { mode: 0o700 }); } catch { /* fail closed */ }
@@ -288,7 +329,7 @@ export async function withLease<T>(target: Target, minimum: number, use: (lease:
   }
 }
 
-export async function runBatches<T>(target: Target, requested: readonly ((files: string) => Promise<T>)[], signal?: AbortSignal) {
+export async function runBatches<T>(target: Target & { verifyGit(): void }, requested: readonly ((files: string) => Promise<T>)[], signal?: AbortSignal) {
   const batches = [...requested]; // capacity and finality must not change across awaits
   if (!batches.length) throw new Error('Expected at least one batch.');
   return withLease(target, batches.length, async lease => {

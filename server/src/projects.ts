@@ -1,20 +1,25 @@
-// Phase 2B–2D host library for synthetic exports only. Independent of the scratch
+// Phase 2B–2F host library for synthetic exports only. Independent of the scratch
 // supervisor, SQLite state and RPC. No client-supplied paths or execution profiles.
 import { lstatSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { toolNames, type Profile } from './coding.ts';
 import { runTools, type CodingPi } from './coding-runner.ts';
 import { uuid } from './domain.ts';
-import { type Base, baseFiles, createBranch, importBundle, limits, objectFormat, verifyBranch } from './git-base.ts';
+import { type Base, baseFiles, createBranch, importBundle, limits, objectFormat, verifyBare, verifyBranch } from './git-base.ts';
 import { directory, readPrivate, syncDirectory, writeTree } from './project-files.ts';
 import { establishBaseline, reconcile, restore, runBatches, withLease } from './recovery.ts';
+import {
+  confirmPublication, createDestination, publicationStatus, publishedTip, reviewPublication,
+  type Confirmation, type Proposal,
+} from './publication.ts';
 import type { Job } from './rpc.ts';
 import { probeImageId, type Podman } from './sandbox.ts';
 
 export type Approval = Base & { id: string };
 
 function verifyBase({ repo, base }: { repo: string; base: Approval }) {
-  verifyBranch(directory(repo), base.branch, base.commit);
+  verifyBare(directory(repo), base);
+  verifyBranch(repo, base.branch, base.commit);
 }
 
 function projectId(id: string) {
@@ -140,12 +145,31 @@ export class ProjectRegistry {
     }
     // Restore is read-only with respect to Git. Loss of refs must not make an
     // otherwise verified comparison copy inaccessible or permit a new writer.
+    const workspace = { dir: target.dir, repo: target.repo, base: target.base, record };
     function verifyGit() {
       verifyBase(target);
-      verifyBranch(target.repo, record.branch, record.baseCommit);
+      verifyBranch(target.repo, record.branch, publishedTip(workspace));
     }
-    return { dir: target.dir, repo: target.repo, record, verifyGit };
+    return { ...workspace, verifyGit };
   }
+
+  // Phase 2F is an operator-only proof on private local fixtures. There is no
+  // path, URL, refspec, credential or Pi-provided destination argument.
+  createFixtureDestination(id: string) {
+    const { repo, base } = this.load(id);
+    const bundle = readPrivate(join(this.area('incoming'), `${id}.bundle`), limits.bundle);
+    return createDestination(repo, base, bundle);
+  }
+
+  reviewPublication(id: string, agentId: string, proposal: Proposal) {
+    return reviewPublication(this.workspace(id, agentId), proposal);
+  }
+
+  confirmPublication(id: string, agentId: string, key: string, confirmation: Confirmation) {
+    return confirmPublication(this.workspace(id, agentId), key, confirmation);
+  }
+
+  publicationStatus(id: string, agentId: string) { return publicationStatus(this.workspace(id, agentId)); }
 
   reconcile(id: string, agentId: string) { return reconcile(this.workspace(id, agentId)); }
 
@@ -157,14 +181,12 @@ export class ProjectRegistry {
     const target = this.workspace(id, job.id);
     const { profile } = target.record;
     if (!profile) throw new Error('No coding profile.');
-    target.verifyGit();
     return withLease(target, 1, lease => runTools(lease, profile, job, invoke, pi));
   }
 
   async runBatches<T>(id: string, agentId: string, batches: readonly ((files: string) => Promise<T>)[], signal?: AbortSignal) {
     const target = this.workspace(id, agentId);
     if (target.record.profile) throw new Error('Coding workspaces require the scoped runner.');
-    target.verifyGit();
     return runBatches(target, batches, signal);
   }
 

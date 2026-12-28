@@ -92,6 +92,7 @@ export async function runTools(lease: Lease, profile: Profile, job: Job, invoke:
   const signal = AbortSignal.any([job.signal, stop.signal, AbortSignal.timeout(75_000)]);
   let requireHistory = job.requireHistory || lease.followUp;
   let protectionFailed = false;
+  let testStatus: 'not_run' | 'passed' | 'failed' = 'not_run';
   let outcome: Outcome = failed;
   try {
     signal.throwIfAborted();
@@ -115,6 +116,7 @@ export async function runTools(lease: Lease, profile: Profile, job: Job, invoke:
           const tests = await start(call, lease, root, 'test', signal);
           try {
             const result = await tests.exec(request);
+            testStatus = result.ok ? 'passed' : 'failed';
             toolFailed = !result.ok;
             return result;
           } finally { await tests.close(); }
@@ -156,6 +158,6 @@ export async function runTools(lease: Lease, profile: Profile, job: Job, invoke:
   rmSync(root, { recursive: true }); // only our temporary, private Podman configuration
   if (protectionFailed) throw new Error('Tool checkpoint incomplete. Offline inspection required.');
   if (job.signal.aborted) outcome = { state: 'cancelled' };
-  lease.finish(outcome.state, requireHistory || outcome.state === 'succeeded');
+  lease.finish(outcome.state, requireHistory || outcome.state === 'succeeded', testStatus);
   return outcome;
 }
