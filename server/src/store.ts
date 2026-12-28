@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { ApiError, type Agent, type Entry, type Launch, type Outcome, type RelayEvent, type State } from './domain.ts';
+import { ApiError, type Agent, type Entry, type Launch, type Outcome, type RelayEvent, type ReviewReceipt, type State } from './domain.ts';
 
 const snapshot = 'SELECT a.*, r.state FROM agents a JOIN runs r ON a.runId = r.id';
 const now = () => new Date().toISOString();
@@ -18,8 +18,11 @@ export class Store {
       // Single supervisor only: acquire the database before reconciling previous runs.
       db.exec('PRAGMA locking_mode=EXCLUSIVE; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; BEGIN EXCLUSIVE; COMMIT');
       const version = db.prepare('PRAGMA user_version').get()!.user_version;
-      if (version === 0) db.exec(readFileSync(new URL('001.sql', import.meta.url), 'utf8'));
-      else if (version !== 1) throw new Error('Unsupported database version.');
+      const migrations = ['001.sql', '002.sql'];
+      if (typeof version !== 'number' || version < 0 || version > migrations.length) {
+        throw new Error('Unsupported database version.');
+      }
+      for (const name of migrations.slice(version)) db.exec(readFileSync(new URL(name, import.meta.url), 'utf8'));
       const lost = db.prepare('SELECT agentId FROM runs WHERE endedAt IS NULL').all();
       for (const { agentId } of lost) this.settle(String(agentId), {
         state: 'interrupted', message: 'Host restarted. Check prior work before starting another task.',
@@ -52,7 +55,7 @@ export class Store {
     return rows.map(row => ({ schemaVersion: 1, ...row, payload: JSON.parse(String(row.payload)) } as RelayEvent));
   }
 
-  private transaction(id: string, mutate: () => void) {
+  private transaction(id: string | null, mutate: () => void) {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       mutate();
@@ -62,7 +65,7 @@ export class Store {
       throw error;
     }
     // Wake readers only after the complete state transition is visible.
-    this.changes.emit(id);
+    if (id !== null) this.changes.emit(id);
   }
 
   private append(id: string, event: Entry) {
@@ -78,6 +81,22 @@ export class Store {
     return this.agent(String(row.agentId));
   }
 
+  review(agentId: string, revision: string): ReviewReceipt | null {
+    const row = this.db.prepare('SELECT * FROM reviews WHERE agentId=? AND revision=?').get(agentId, revision);
+    return row ? row as unknown as ReviewReceipt : null;
+  }
+
+  // Record the decision and its retry key together. Don't change the agent's settlement
+  // timestamp, append to the run stream or wake sockets for a review-only action.
+  recordReview(key: string, request: string, receipt: ReviewReceipt) {
+    const { agentId, runId, revision, decision, commitMessage, recordedAt } = receipt;
+    this.transaction(null, () => {
+      this.db.prepare('INSERT INTO idempotency_keys VALUES(?,?,?)').run(key, request, agentId);
+      this.db.prepare(`INSERT INTO reviews(agentId,runId,revision,decision,commitMessage,recordedAt)
+        VALUES(?,?,?,?,?,?)`).run(agentId, runId, revision, decision, commitMessage, recordedAt);
+    });
+  }
+
   enqueue(key: string, request: string, spec: Launch, existing?: string) {
     const id = existing ?? randomUUID(); // also the stable Pi session and workspace identifier
     const runId = randomUUID();
@@ -85,8 +104,9 @@ export class Store {
     this.transaction(id, () => {
       if (!existing) {
         const title = Array.from(spec.prompt.trim().replace(/\s+/g, ' ')).slice(0, 80).join('');
-        this.db.prepare(`INSERT INTO agents(id,projectId,modelId,title,runId,createdAt,updatedAt) VALUES(?,?,?,?,?,?,?)`)
-          .run(id, spec.projectId, spec.modelId, title, runId, time, time);
+        this.db.prepare(`INSERT INTO agents(id,projectId,modelId,title,runId,createdAt,updatedAt,
+          executionProfileId,environmentId) VALUES(?,?,?,?,?,?,?,?,?)`)
+          .run(id, spec.projectId, spec.modelId, title, runId, time, time, spec.executionProfileId, spec.environmentId ?? null);
       } else this.db.prepare('UPDATE agents SET runId=? WHERE id=?').run(runId, id);
       this.db.prepare("INSERT INTO runs(id,agentId,state,createdAt) VALUES(?,?,'queued',?)").run(runId, id, time);
       this.db.prepare('INSERT INTO idempotency_keys VALUES(?,?,?)').run(key, request, id);

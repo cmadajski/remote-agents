@@ -9,6 +9,7 @@
   "scripts": {
     "token": "node src/token.ts",
     "start": "node src/main.ts",
+    "review-demo": "node src/main.ts --review-fixture",
     "check": "tsc --noEmit",
     "test": "node --test test/*.test.ts",
     "test:pi": "node --test test/pi-local.ts",

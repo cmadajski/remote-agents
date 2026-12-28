@@ -6,7 +6,14 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fixtureModel, startFixture } from './pi-fixture.ts';
 
 export const project = { id: 'scratch', name: 'Relay scratch (disposable)', executionProfileIds: ['scratch'] };
-export type Backend = { adapter: 'mock' } | {
+export const reviewProject = {
+  id: 'review-demo', name: 'Greetings · review demo', executionProfileIds: ['demo-read', 'demo-write'],
+  environments: [
+    { id: 'python-demo', name: 'Python · clean example' },
+    { id: 'assets-demo', name: 'Assets · blocked example' },
+  ],
+};
+export type Backend = { adapter: 'mock'; reviewFixture?: true } | {
   adapter: 'pi'; executable: string; fixture?: (root: string) => ReturnType<typeof startFixture>;
 };
 export interface Config {
@@ -54,14 +61,19 @@ export function allowedModelId(id: string) {
     !id.startsWith('mock/') && !id.startsWith('relay-fixture/'));
 }
 
-export function config(): Config {
+export function config(reviewFixture = false): Config {
   const root = stateDir();
   const verifier = readFileSync(join(root, 'token.sha256'));
   if (verifier.length !== 32) throw new Error('Invalid token verifier.');
   const concurrency = Number(process.env.RELAY_CONCURRENCY ?? 2);
   if (![1, 2].includes(concurrency)) throw new Error('Expected concurrency 1 or 2.');
   const mode = process.env.RELAY_ADAPTER ?? 'mock';
-  if (mode === 'mock') return { root, verifier, concurrency, backend: { adapter: 'mock' }, models: ['mock/fixture'] };
+  if (reviewFixture && mode !== 'mock') throw new Error('Review fixture requires the mock adapter.');
+  if (mode === 'mock') {
+    const backend: Backend = reviewFixture ? { adapter: 'mock', reviewFixture: true } : { adapter: 'mock' };
+    return { root: reviewFixture ? privateDir(join(root, 'review-fixture')) : root,
+      verifier, concurrency, backend, models: ['mock/fixture'] };
+  }
   if ((mode !== 'pi' && mode !== 'pi-fixture') || process.getuid!() === 0 || userInfo().username !== 'relay') {
     throw new Error('Pi mode requires the dedicated non-root relay account.');
   }

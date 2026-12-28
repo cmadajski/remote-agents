@@ -1,6 +1,6 @@
 # 0002 — Disposable containers, recoverable workspaces and reviewed GitHub pushes
 
-**2026-12-27 · Phase 2 design, not implemented.** This records the operator's workflow and the proposed technical defaults. It does not grant access to a repository, a credential or GitHub. Keep the [Phase 1 scratch boundary](../security.md) until each replacement is tested.
+**2026-12-27 · Phase 2 design, synthetic proofs through 2E only.** This records the operator's workflow and the proposed technical defaults. It does not grant access to a repository, a credential or GitHub. Keep the [Phase 1 scratch boundary](../security.md) until each replacement is tested.
 
 ## The workflow to build
 
@@ -66,6 +66,8 @@ Per-project policy choices:
 - **Automatic branch backup (future, disabled):** only after separate opt-in, validated exclusions, secret checks and destination restrictions. Not part of initial Phase 2. Never target the default branch.
 
 ## 4. Review, commit and push from Android
+
+**2E boundary:** the [mock review fixture](../review-demo.md) rehearses selection, review and stale-decision handling. Approve, Reject, Request changes and Keep working are receipts only, not any of the Git actions below. There is no destination. A future commit or push requires its own action-specific confirmation and revalidation; a mock receipt is never convertible to authority.
 
 Show project, base, agent branch, destination, changed files and counts, paginated diffs, test status and checkpoint state. Clearly flag deletions, binary files, truncation and exclusions. Offer an editable commit message; a suggestion is optional. Do not send private diffs to an external model for a suggestion without permission.
 

@@ -3,6 +3,8 @@ export type State = 'queued' | 'starting' | 'running' | 'cancel_requested' | Ter
 export interface Agent {
   id: string;
   projectId: string;
+  executionProfileId: string;
+  environmentId: string | null;
   modelId: string;
   title: string;
   runId: string;
@@ -16,6 +18,18 @@ export interface Launch {
   modelId: string;
   prompt: string;
   executionProfileId: string;
+  environmentId?: string;
+}
+export const reviewDecisions = ['approve', 'reject', 'request_changes', 'keep_working'] as const;
+export interface ReviewRequest {
+  runId: string;
+  revision: string;
+  decision: typeof reviewDecisions[number];
+  commitMessage: string;
+}
+export interface ReviewReceipt extends ReviewRequest {
+  agentId: string;
+  recordedAt: string;
 }
 export type Activity =
   | { type: 'message.delta'; payload: { text: string } }

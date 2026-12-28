@@ -10,6 +10,8 @@ For [Phase 2C](recovery.md), run `(cd server && node --test test/recovery.test.t
 
 For [Phase 2D](coding-tools.md), use `(cd server && RELAY_TEST_PI="$(command -v pi)" npm run test:coding)` for real Pi with a scripted local provider and a Podman double. The separate real-container option requires fresh operator approval. Never launch `coding-worker.py` on the host.
 
+For [Phase 2E](review-demo.md), use `(cd server && node --test test/review*.test.ts)` for synthetic diffs, authenticated review, migration, stale decisions and restart. `npm run review-demo` is an optional **separate mock** walkthrough, not a service flag or a real project provider. Normal `npm start` does not expose these routes.
+
 ## Local exercise
 
 With the mock running, use a second private Bash terminal with `curl`, `uuidgen` and `jq`. Keep shell tracing off. Read the Relay token interactively; do not put it on a command line or in a URL.
@@ -185,6 +187,8 @@ If you're away from the workstation, use an existing trusted SSH connection to y
 3. Enter the newly displayed token in **Settings → Test & save**. Don't put it in a shell command, URL or chat. The running daemon reads its verifier at startup, so generating a new token alone does **not** revoke a live session.
 
 ## Recovery and rollback
+
+**SQLite upgrade:** this version runs `001.sql` then `002.sql` on a new database, or `002.sql` once under exclusive ownership on version 1, including ordinary scratch hosts. Existing agents get profile `scratch` and no environment; keys, sequences and sessions are retained. Older builds reject version 2. Stop and snapshot the complete private state **before** upgrading. To downgrade, keep the new state aside and restore the pre-upgrade copy with the old binary; never edit `user_version` or remove a WAL by hand.
 
 **Current daemon scope:** these are manual operator procedures. There is no automatic scratch checkpoint or GitHub backup. The [2C recovery library](recovery.md) is separate and synthetic only. The 90-minute test service deletes its state on stop or expiry; do not use it for valuable work. The [Phase 2 recovery design](adr/0002-sandbox-recovery-and-git.md) requires separate durable storage and a tested restore path before real editing.
 

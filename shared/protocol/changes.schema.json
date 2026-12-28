@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Relay v1 synthetic review page",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["agentId", "runId", "revision", "projectId", "environmentId", "executionProfileId", "base", "branch", "tip", "destination", "synthetic", "tests", "checkpoint", "excluded", "suggestedMessage", "totalFiles", "additions", "deletions", "canApprove", "blockers", "files", "offset", "nextOffset", "review"],
+  "properties": {
+    "agentId": {"$ref": "#/$defs/id"},
+    "runId": {"$ref": "#/$defs/id"},
+    "revision": {"$ref": "#/$defs/revision"},
+    "projectId": {"const": "review-demo"},
+    "environmentId": {"enum": ["python-demo", "assets-demo"]},
+    "executionProfileId": {"enum": ["demo-read", "demo-write"]},
+    "base": {"$ref": "#/$defs/oid"},
+    "branch": {"type": "string", "pattern": "^relay/[a-f0-9-]{36}$"},
+    "tip": {"$ref": "#/$defs/oid"},
+    "destination": {"type": "null"},
+    "synthetic": {"const": true},
+    "tests": {"enum": ["passed", "failed", "not_run"]},
+    "checkpoint": {
+      "type": "object", "additionalProperties": false, "required": ["status", "id", "timestamp"],
+      "properties": {
+        "status": {"enum": ["verified", "incomplete", "missing"]},
+        "id": {"type": ["string", "null"]}, "timestamp": {"type": ["string", "null"]}
+      }
+    },
+    "excluded": {"type": "array", "maxItems": 16, "items": {
+      "type": "object", "additionalProperties": false, "required": ["path", "reason"],
+      "properties": {"path": {"type": "string"}, "reason": {"type": "string"}}
+    }},
+    "suggestedMessage": {"$ref": "#/$defs/message"},
+    "totalFiles": {"type": "integer", "minimum": 0, "maximum": 50},
+    "additions": {"$ref": "#/$defs/count"}, "deletions": {"$ref": "#/$defs/count"},
+    "canApprove": {"type": "boolean"},
+    "blockers": {"type": "array", "items": {"type": "string"}},
+    "files": {"type": "array", "maxItems": 3, "items": {
+      "type": "object", "additionalProperties": false,
+      "required": ["path", "kind", "oldMode", "newMode", "additions", "deletions", "binary", "truncated", "diff"],
+      "properties": {
+        "path": {"type": "string"}, "kind": {"enum": ["added", "modified", "deleted"]},
+        "oldMode": {"$ref": "#/$defs/mode"}, "newMode": {"$ref": "#/$defs/mode"},
+        "additions": {"$ref": "#/$defs/count"}, "deletions": {"$ref": "#/$defs/count"},
+        "binary": {"type": "boolean"}, "truncated": {"type": "boolean"},
+        "diff": {"type": "string", "maxLength": 8192}
+      }
+    }},
+    "offset": {"$ref": "#/$defs/count"}, "nextOffset": {"type": ["integer", "null"], "minimum": 1},
+    "review": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/receipt"}]}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+    "revision": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "oid": {"type": "string", "pattern": "^simulated:[0-9a-f]{40}([0-9a-f]{24})?$"},
+    "count": {"type": "integer", "minimum": 0},
+    "mode": {"enum": [null, "100644", "100755"]},
+    "message": {"type": "string", "maxLength": 1024},
+    "decision": {"enum": ["approve", "reject", "request_changes", "keep_working"]},
+    "request": {
+      "type": "object", "additionalProperties": false, "required": ["runId", "revision", "decision", "commitMessage"],
+      "properties": {
+        "runId": {"$ref": "#/$defs/id"}, "revision": {"$ref": "#/$defs/revision"},
+        "decision": {"$ref": "#/$defs/decision"}, "commitMessage": {"$ref": "#/$defs/message"}
+      }
+    },
+    "receipt": {
+      "type": "object", "additionalProperties": false,
+      "required": ["agentId", "runId", "revision", "decision", "commitMessage", "recordedAt"],
+      "properties": {
+        "agentId": {"$ref": "#/$defs/id"}, "runId": {"$ref": "#/$defs/id"}, "revision": {"$ref": "#/$defs/revision"},
+        "decision": {"$ref": "#/$defs/decision"}, "commitMessage": {"$ref": "#/$defs/message"},
+        "recordedAt": {"type": "string"}
+      }
+    }
+  }
+}

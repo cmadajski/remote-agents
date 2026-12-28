@@ -2,8 +2,9 @@ import { timingSafeEqual } from 'node:crypto';
 import Fastify, { type FastifyRequest } from 'fastify';
 import websocket from '@fastify/websocket';
 import rateLimit from '@fastify/rate-limit';
-import { type Config, digest, project } from './config.ts';
-import { ApiError, uuid, type Launch } from './domain.ts';
+import { type Config, digest, project, reviewProject } from './config.ts';
+import { ApiError, reviewDecisions, uuid, type Launch, type ReviewRequest } from './domain.ts';
+import { changes, decide, demoEnabled } from './review-demo.ts';
 import { rpcWorker } from './rpc.ts';
 import { Store } from './store.ts';
 import { subscribe } from './stream.ts';
@@ -34,7 +35,8 @@ export async function createServer(config: Config, mockDelay?: number) {
   const store = new Store(config.root);
   const fixture = config.backend.adapter === 'pi' ? await config.backend.fixture?.(config.root)
     .catch(error => { store.close(); throw error; }) : undefined;
-  const supervisor = new Supervisor(store, config, rpcWorker(config, mockDelay, fixture?.dir));
+  const supervisor = new Supervisor(store, config, rpcWorker(config, mockDelay, fixture?.dir), mockDelay);
+  const demo = demoEnabled(config);
   await app.register(websocket, { options: { maxPayload: 1024, perMessageDeflate: false } });
   await app.register(rateLimit, { global: false });
   // Single owner behind a loopback proxy. Never take a rate-limit identity from forwarded headers.
@@ -65,9 +67,10 @@ export async function createServer(config: Config, mockDelay?: number) {
   });
 
   app.get(base + '/health', async () => ({
-    version: 1, adapter: config.backend.adapter, capabilities: ['scratch', 'replay', 'follow_up', 'cancel'],
+    version: 1, adapter: config.backend.adapter,
+    capabilities: ['scratch', 'replay', 'follow_up', 'cancel', ...(demo ? ['review_fixture'] : [])],
   }));
-  app.get(base + '/projects', async () => ({ projects: [project] }));
+  app.get(base + '/projects', async () => ({ projects: demo ? [project, reviewProject] : [project] }));
   app.get(base + '/models', async () => ({
     models: config.models.map(id => ({ id, name: config.backend.adapter === 'mock' ? 'Mock • test only'
       : fixture ? 'Pi • scripted test only' : id })),
@@ -76,7 +79,8 @@ export async function createServer(config: Config, mockDelay?: number) {
     schema: { querystring: object({ limit: { type: 'string', pattern: '^([1-9]|[1-4][0-9]|50)$' }, offset: number }, []) },
   }, async req => ({ agents: store.list(Number(req.query.limit ?? 50), Number(req.query.offset ?? 0)) }));
   app.post<{ Body: Launch }>(base + '/agents', {
-    schema: { body: object({ projectId: field, modelId: field, executionProfileId: field, prompt }) },
+    schema: { body: object({ projectId: field, modelId: field, executionProfileId: field, prompt,
+      ...(demo ? { environmentId: field } : {}) }, ['projectId', 'modelId', 'executionProfileId', 'prompt']) },
   }, async (req, reply) => reply.code(202).send(supervisor.submit(key(req), req.body)));
   app.get<{ Params: Params }>(agentPath, { schema: { params } }, async req => store.agent(req.params.id));
   app.post<{ Params: Params; Body: { prompt: string } }>(agentPath + '/messages', {
@@ -84,7 +88,8 @@ export async function createServer(config: Config, mockDelay?: number) {
   }, async (req, reply) => {
     const agent = store.agent(req.params.id);
     return reply.code(202).send(supervisor.submit(key(req), {
-      projectId: agent.projectId, modelId: agent.modelId, executionProfileId: 'scratch', prompt: req.body.prompt,
+      projectId: agent.projectId, modelId: agent.modelId, executionProfileId: agent.executionProfileId,
+      environmentId: agent.environmentId ?? undefined, prompt: req.body.prompt,
     }, agent));
   });
   app.post<{ Params: Params }>(agentPath + '/cancel', { schema: { params } }, async req => {
@@ -95,6 +100,19 @@ export async function createServer(config: Config, mockDelay?: number) {
     }
     return supervisor.cancel(req.params.id);
   });
+
+  if (demo) {
+    const revision = { type: 'string', pattern: '^[0-9a-f]{64}$' };
+    app.get<{ Params: Params; Querystring: { offset?: string; revision?: string } }>(agentPath + '/changes', {
+      schema: { params, querystring: object({ offset: number, revision }, []) },
+    }, async req => changes(store, req.params.id, Number(req.query.offset ?? 0), req.query.revision));
+    app.post<{ Params: Params; Body: ReviewRequest }>(agentPath + '/review', {
+      schema: { params, querystring: object({}), body: object({
+        runId: { type: 'string', pattern: uuid.source }, revision, decision: { enum: reviewDecisions },
+        commitMessage: { type: 'string', maxLength: 1024 },
+      }) },
+    }, async req => decide(store, req.params.id, key(req), req.body));
+  }
 
   function cursor(id: string, query: Cursor) {
     const after = Number(query.after ?? 0);
