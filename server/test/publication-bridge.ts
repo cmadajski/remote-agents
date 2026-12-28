@@ -9,11 +9,14 @@ import { digest } from '../src/config.ts';
 import { uuid } from '../src/domain.ts';
 import { codingPublication } from './coding-publication.ts';
 import { inputScript } from './input-script.ts';
+import { inputStreams } from './input-streams.ts';
 
 process.umask(0o077);
 const root = mkdtempSync(join(tmpdir(), 'relay-publication-jvm-'));
 let app: Awaited<ReturnType<typeof createServer>> | undefined;
 let input: Awaited<ReturnType<typeof inputScript>> | undefined;
+let streams: ReturnType<typeof inputStreams> | undefined;
+let sequence = 0;
 try {
   for await (const line of createInterface({ input: process.stdin })) {
     if (!app) {
@@ -25,17 +28,37 @@ try {
       const script = pi === undefined ? input?.script : codingPublication(root, pi).coding;
       app = await createServer({ root, verifier: digest(line), models: ['mock/fixture'], concurrency: 1,
         backend: script ? { adapter: 'mock' } : { adapter: 'mock', publicationFixture: true } }, 1, script);
+      if (input) streams = inputStreams(app);
       continue;
     }
-    const { method, path, auth, key, runId, payload } = JSON.parse(line);
+    const { id, method, path, auth, key, runId, payload, stream } = JSON.parse(line);
+    if (id !== ++sequence) throw new Error('Out of order test command.');
+    const reply = (status: number, body: string | string[] = '') => {
+      process.stdout.write(JSON.stringify({ id, status, body }) + '\n');
+    };
+    if (streams && method === 'OPEN') {
+      reply(await streams.open(id, path, auth));
+      continue;
+    }
+    if (streams && method === 'DRAIN') {
+      const frames = streams.drain(stream);
+      reply(frames ? 200 : 410, frames);
+      continue;
+    }
+    if (streams && method === 'CLOSE') {
+      streams.close(stream);
+      reply(204);
+      continue;
+    }
     if (!['GET', 'POST'].includes(method) || !path.startsWith('/api/v1/')) throw new Error('Unexpected test route.');
     const result = await app.inject({ method, url: path, payload,
       headers: { authorization: auth, ...(key ? { 'idempotency-key': key } : {}),
         ...(runId ? { 'x-relay-run-id': runId } : {}), ...(payload ? { 'content-type': 'application/json' } : {}) } });
-    process.stdout.write(JSON.stringify({ status: result.statusCode, body: result.payload }) + '\n');
+    reply(result.statusCode, result.payload);
   }
 } finally {
   try {
+    streams?.shutdown();
     await app?.close();
     input?.verify();
   } finally {

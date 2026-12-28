@@ -28,6 +28,8 @@ For [Phase 2M](input-fixture.md#phase-2m--fixture-only-compose-dialog), the same
 
 For [Phase 2N](input-fixture.md#phase-2n--offline-detail-stream), `(cd android && ./gradlew --offline :app:testDebugUnitTest --tests dev.relay.app.DetailStreamTest --rerun)` drives foreground changes, stream gaps and lost replies through scripted socket callbacks and intercepted REST. No device, listener or Pi opt-in.
 
+For [Phase 2O](input-fixture.md#phase-2o--scripted-pi-through-the-detail-stream), run `InputStreamIntegrationTest` with the same absolute Node and Pi opt-ins as 2L. Verify one executed, zero skipped. It carries Fastify-injected WebSocket frames and REST over pipes. No Relay listener or phone setup; only the temporary scripted model listens on loopback.
+
 ## Local exercise
 
 With the mock running, use a second private Bash terminal with `curl`, `uuidgen` and `jq`. Keep shell tracing off. Read the Relay token interactively; do not put it on a command line or in a URL.

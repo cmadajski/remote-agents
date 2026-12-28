@@ -87,6 +87,10 @@ The [offline checks](../docs/input-fixture.md#phase-2m--fixture-only-compose-dia
 
 [DetailStreamTest](app/src/test/java/dev/relay/app/DetailStreamTest.kt) drives the app's foreground state, OkHttp WebSocket listener and REST replay together. The fixture must fill gaps through the highest observed sequence before another question can appear, even when a reconnect returns an older snapshot. The [test procedure](../docs/input-fixture.md#phase-2n--offline-detail-stream) needs no listener, device or Pi installation.
 
+## Phase 2O · Scripted Pi through the detail stream
+
+The [opt-in JVM test](../docs/input-fixture.md#phase-2o--scripted-pi-through-the-detail-stream) connects `RelayState` to injected Fastify WebSocket frames and authenticated REST over test pipes. It checks fresh questions after backgrounding, an approval, a lost denial reply without a second send, and Stop on a third turn. The fixture alone launches and starts follow-ups. No Relay listener, TLS or device test; only the scripted provider listens on ephemeral loopback.
+
 ## Planned QR code pairing
 
 **Not implemented yet.** The goal is to pair once without typing a long token, then reconnect silently using Android Keystore.

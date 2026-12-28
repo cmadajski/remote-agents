@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { test, type TestContext } from 'node:test';
+import { setTimeout as pause } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { createServer } from '../src/api.ts';
@@ -14,6 +15,7 @@ import { jsonLines } from '../src/jsonl.ts';
 import { Store } from '../src/store.ts';
 import { headers, mock, spec, start, temporary } from './helpers.ts';
 import { ask, demo, type Host } from './input.ts';
+import { inputStreams } from './input-streams.ts';
 
 const valid = new Ajv2020().compile(JSON.parse(readFileSync(
   new URL('../../shared/protocol/event.schema.json', import.meta.url), 'utf8',
@@ -150,6 +152,57 @@ test('reconnect sees the same pending request, resolves on the ordered live stre
   assert.deepEqual(frames[0], event);
   assert.equal(frames[1]?.type, 'input.resolved');
   assert.deepEqual(frames.map(e => e.seq), frames.map((_, i) => event.seq + i));
+});
+
+test('JVM stream bridge authenticates upgrades and isolates a late close from the replacement', { timeout: 8000 }, async t => {
+  const host = await fixture(t);
+  const { agent, event, path, body } = await ask(host);
+  const url = `/api/v1/events?agentId=${agent.id}&after=${event.seq - 1}`;
+  const streams = inputStreams(host.app);
+  try {
+    assert.equal(await streams.open(1, url, 'Bearer invalid'), 401);
+    assert.equal(streams.drain(1), undefined);
+    assert.equal(await streams.open(2, url, headers.authorization), 101);
+    assert.equal(await streams.open(3, url, headers.authorization), 101);
+    await assert.rejects(streams.open(2, url, headers.authorization), /Invalid stream/);
+    streams.close(2);
+    streams.close(2);
+    assert.equal(streams.drain(2), undefined);
+    assert.equal((await host.post(path, body)).statusCode, 204);
+    await host.waitFor(agent.id, 'succeeded');
+    const expected = await host.events(agent.id, event.seq - 1);
+    const frames: RelayEvent[] = [];
+    while (frames.length < expected.length) {
+      const batch = streams.drain(3);
+      assert.ok(batch);
+      frames.push(...batch.map(text => JSON.parse(text)));
+      if (!batch.length) await pause(5, undefined, { signal: t.signal });
+    }
+    assert.deepEqual(frames, expected);
+    assert.deepEqual(streams.drain(3), []);
+  } finally { streams.shutdown(); }
+  assert.equal(streams.drain(3), undefined);
+  while (host.app.websocketServer.clients.size) await pause(5, undefined, { signal: t.signal });
+});
+
+test('JVM stream bridge closes both ends on overflow instead of delivering a partial tail', { timeout: 8000 }, async t => {
+  const host = await fixture(t);
+  const { agent, event } = await ask(host);
+  const streams = inputStreams(host.app, 1);
+  try {
+    const url = `/api/v1/events?agentId=${agent.id}&after=`;
+    assert.equal(await streams.open(1, url + '0', headers.authorization), 101);
+    while (host.app.websocketServer.clients.size) await pause(5, undefined, { signal: t.signal });
+    assert.equal(streams.drain(1), undefined);
+    assert.equal(await streams.open(2, url + (event.seq - 1), headers.authorization), 101);
+    let frames = streams.drain(2);
+    while (frames?.length === 0) {
+      await pause(5, undefined, { signal: t.signal });
+      frames = streams.drain(2);
+    }
+    assert.deepEqual(frames?.map(text => JSON.parse(text)), [event]);
+    assert.deepEqual(host.replies, []);
+  } finally { streams.shutdown(); }
 });
 
 test('deadline cancels the dialog without approval, even if a late answer beats the timer callback', async t => {
