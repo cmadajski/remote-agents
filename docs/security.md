@@ -33,4 +33,6 @@ The [2H test adapter](coding-publication.md) cannot be enabled by a client, conf
 
 [2I History and Host](dashboard.md) use the same bearer on all adapters. A title may include a short user prompt. Search loaded titles locally, never by URL. Host metrics are real aggregate observations even in mock mode; no raw paths, process arguments, hostnames, environment, SSH keys, GPU probes or service controls. Do not share the bearer for monitoring.
 
+The [2J recovery drill](offline-copy.md) handles plaintext synthetic state only. Caller-asserted quiescence, a known-good source and a separately protected manifest digest are required. No automatic retention, encryption or independent storage is provided. Never point it at a service or modify a surviving workspace in place.
+
 Keep the owner checkout, recovery history and trusted Git metadata outside agent mounts. Never pass personal SSH keys, an SSH agent socket, GitHub tokens or provider credentials to a container. An approved push is a separate trusted host action bound to the reviewed content and destination, not a new agent tool. Test first with disposable source and remote repositories.

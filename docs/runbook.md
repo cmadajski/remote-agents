@@ -16,6 +16,10 @@ For [Phase 2F](publication.md), `(cd server && node --test test/publication.test
 
 For [Phase 2G](publication-demo.md), `(cd server && node --test test/publication-api.test.ts)` exercises the authenticated publication fixture. The [offline JVM integration](publication-demo.md#reproduce-without-a-listener-or-device) runs Android client requests through Fastify and disposable local Git without a listener. `npm run publication-demo` is a separate opt-in mock only. Use a **fresh private test root**; never point a service or the 2E mock at its state. Inspect uncertain results, never automatically replay.
 
+For [Phase 2H](coding-publication.md), follow the opt-in Gradle check with absolute Node and Pi paths. It tests Kotlin against real Pi with a fixed loopback provider and simulated container operations. Only the in-process test bridge injects this fixture. No real Podman or inference.
+
+For [Phase 2I](dashboard.md), `GET /history` and `GET /host` are authenticated reads; older hosts omit the capabilities. Even the mock samples real aggregate Linux resources where available. `(cd server && node --test test/dashboard.test.ts)` exercises both, with no listener or service changes.
+
 ## Local exercise
 
 With the mock running, use a second private Bash terminal with `curl`, `uuidgen` and `jq`. Keep shell tracing off. Read the Relay token interactively; do not put it on a command line or in a URL.
@@ -191,6 +195,8 @@ If you're away from the workstation, use an existing trusted SSH connection to y
 3. Enter the newly displayed token in **Settings → Test & save**. Don't put it in a shell command, URL or chat. The running daemon reads its verifier at startup, so generating a new token alone does **not** revoke a live session.
 
 ## Recovery and rollback
+
+For [Phase 2J](offline-copy.md), run `(cd server && node --test test/offline-copy.test.ts)` for an actual lost-source drill with a stopped disposable publication fixture. It checks the registry, SQLite, commit receipts, old checkpoint, history and replay. This narrow plaintext copy library is **not** a backup command for service data or live state.
 
 **SQLite upgrade:** this version runs `001.sql` then `002.sql` on a new database, or `002.sql` once under exclusive ownership on version 1, including ordinary scratch hosts. Existing agents get profile `scratch` and no environment; keys, sequences and sessions are retained. Older builds reject version 2. Stop and snapshot the complete private state **before** upgrading. To downgrade, keep the new state aside and restore the pre-upgrade copy with the old binary; never edit `user_version` or remove a WAL by hand.
 
