@@ -13,7 +13,11 @@ export const reviewProject = {
     { id: 'assets-demo', name: 'Assets · blocked example' },
   ],
 };
-export type Backend = { adapter: 'mock'; reviewFixture?: true } | {
+export const publicationProject = {
+  id: 'publication-demo', name: 'Greetings · local Git demo', executionProfileIds: ['fixture-edit'],
+  environments: [{ id: 'local-git', name: 'Disposable local Git' }],
+};
+export type Backend = { adapter: 'mock'; reviewFixture?: true; publicationFixture?: true } | {
   adapter: 'pi'; executable: string; fixture?: (root: string) => ReturnType<typeof startFixture>;
 };
 export interface Config {
@@ -59,6 +63,17 @@ export function isTaggedOllamaModel(id: string) {
 export function allowedModelId(id: string) {
   return isTaggedOllamaModel(id) || (/^[a-zA-Z0-9][\w.-]{0,63}\/[a-zA-Z0-9][\w./-]{0,127}$/.test(id) &&
     !id.startsWith('mock/') && !id.startsWith('relay-fixture/'));
+}
+
+// Separate entrypoint only: never pick up the default state directory or a Pi
+// adapter when running the end-to-end local Git example.
+export function publicationConfig(): Config {
+  if (process.env.RELAY_ADAPTER !== 'mock' || !process.env.RELAY_STATE_DIR) {
+    throw new Error('Publication demo requires explicit mock and disposable RELAY_STATE_DIR.');
+  }
+  const settings = config();
+  return { ...settings, root: privateDir(join(settings.root, 'publication-fixture')),
+    backend: { adapter: 'mock', publicationFixture: true } };
 }
 
 export function config(reviewFixture = false): Config {

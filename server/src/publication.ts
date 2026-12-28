@@ -1,5 +1,5 @@
-// Phase 2F: synchronous, offline host proof for disposable registries only.
-// No daemon endpoint, worker capability, credential, arbitrary path or network.
+// Phase 2F trusted host plumbing for disposable registries only. The 2G
+// fixture calls it from a dedicated thread, never from Pi or a working tree.
 import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -185,17 +185,57 @@ export function publicationStatus(target: Workspace) {
   });
 }
 
-function prepare(target: Workspace, log: ReturnType<typeof ledger>, guard: PublicationGuard, proposal: Proposal) {
+function finalSnapshot(guard: PublicationGuard, runId?: string) {
+  const snapshot = guard.current();
+  const { point } = snapshot;
+  if (point.kind !== 'final' || point.outcome !== 'succeeded') throw new Error('Successful final checkpoint required.');
+  if (point.runId !== runId) throw new Error('Stale publication review.');
+  return snapshot;
+}
+
+// Only the fixed, run-bound batch fixture has an HTTP-facing status view.
+// Never expose paths from an unverified working tree or the private ledger.
+export function publicationDetails(target: Workspace, runId: string) {
+  return withPublicationLock(target, guard => {
+    const log = ledger(target);
+    const { record } = target;
+    local(target, log);
+    const { point, files } = finalSnapshot(guard, runId);
+    if (record.profile || point.excluded.length) throw new Error('Publication unavailable.');
+    const changes = reviewedDelta(baseFiles(target.repo, log.tip), files);
+    let remoteTip = null;
+    let status = 'remote_unknown';
+    try {
+      remoteTip = observed(target, log).expectedTip;
+      status = remoteTip === log.tip ? 'pushed' : 'local_only';
+    } catch { /* local commit is independent of delivery */ }
+    const actions: Proposal['action'][] = ['keep_working'];
+    if (changes.files.length) {
+      actions.push('commit_only');
+      if (status !== 'remote_unknown') actions.push('commit_and_push');
+    } else if (log.tip !== record.baseCommit && status === 'local_only') actions.push('push_existing');
+    const last = log.entries.at(-1)?.receipt;
+    return {
+      agentId: record.agentId, projectId: record.projectId, base: record.baseCommit, branch: record.branch,
+      localTip: log.tip, remoteTip, status, checkpoint: point.id, timestamp: point.timestamp,
+      tests: 'not_run', changes, actions: log.entries.length < maxActions ? actions : [],
+      suggestedMessage: changes.files.length ? 'Update the example greeting' : '',
+      lastReceipt: last?.checkpoint === point.id ? { ...last, runId, synthetic: true } : null,
+    };
+  });
+}
+
+function prepare(target: Workspace, log: ReturnType<typeof ledger>, guard: PublicationGuard, proposal: Proposal, runId?: string) {
   if (log.entries.length >= maxActions) throw new Error('Publication ledger full.');
   const { record, repo } = target;
+  if (runId && record.profile) throw new Error('Publication unavailable.');
   const { action } = proposal;
   const commits = local(target, log);
-  const { point, files } = guard.current();
-  if (point.kind !== 'final' || point.outcome !== 'succeeded') throw new Error('Successful final checkpoint required.');
+  const { point, files } = finalSnapshot(guard, runId);
   const pushing = action === 'commit_and_push' || action === 'push_existing';
   const destination = pushing ? observed(target, log) : null;
   const tip = log.tip;
-  const tests = point.tests ?? 'not_run';
+  const tests = point.kind === 'final' ? point.tests ?? 'not_run' : 'not_run';
   const proposed = action === 'commit_only' || action === 'commit_and_push';
   const outgoing = [];
   let changes = null;
@@ -229,17 +269,17 @@ function prepare(target: Workspace, log: ReturnType<typeof ledger>, guard: Publi
   return { view: { ...view, revision }, files };
 }
 
-export function reviewPublication(target: Workspace, input: Proposal) {
+export function reviewPublication(target: Workspace, input: Proposal, runId?: string) {
   const proposal = intent(input, false);
-  return withPublicationLock(target, guard => prepare(target, ledger(target), guard, proposal).view);
+  return withPublicationLock(target, guard => prepare(target, ledger(target), guard, proposal, runId).view);
 }
 
-export function confirmPublication(target: Workspace, key: string, input: Confirmation): Receipt {
+export function confirmPublication(target: Workspace, key: string, input: Confirmation, runId?: string, lookupOnly = false): Receipt {
   const proposal = intent(input, true);
   const { revision } = input;
   if (typeof key !== 'string' || !uuid.test(key) || key !== key.toLowerCase() ||
       typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision)) throw new Error('Invalid publication key or revision.');
-  const request = digest([proposal, revision]);
+  const request = digest(runId ? [proposal, revision, runId] : [proposal, revision]);
   return withPublicationLock(target, guard => {
     const log = ledger(target);
     const prior = log.entries.find(e => e.key === key);
@@ -247,7 +287,8 @@ export function confirmPublication(target: Workspace, key: string, input: Confir
       if (prior.request !== request) throw new Error('Publication key conflict.');
       return prior.receipt; // even after a later run, never repeat a Git action
     }
-    const { view, files } = prepare(target, log, guard, proposal);
+    if (lookupOnly) throw new Error('No confirmed publication receipt.');
+    const { view, files } = prepare(target, log, guard, proposal, runId);
     if (view.revision !== revision) throw new Error('Stale publication review.');
     const { repo, base } = target;
     const { projectId, agentId, branch, checkpoint, action, destination } = view;

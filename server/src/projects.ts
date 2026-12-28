@@ -9,7 +9,7 @@ import { type Base, baseFiles, createBranch, importBundle, limits, objectFormat,
 import { directory, readPrivate, syncDirectory, writeTree } from './project-files.ts';
 import { establishBaseline, reconcile, restore, runBatches, withLease } from './recovery.ts';
 import {
-  confirmPublication, createDestination, publicationStatus, publishedTip, reviewPublication,
+  confirmPublication, createDestination, publicationDetails, publicationStatus, publishedTip, reviewPublication,
   type Confirmation, type Proposal,
 } from './publication.ts';
 import type { Job } from './rpc.ts';
@@ -161,12 +161,17 @@ export class ProjectRegistry {
     return createDestination(repo, base, bundle);
   }
 
-  reviewPublication(id: string, agentId: string, proposal: Proposal) {
-    return reviewPublication(this.workspace(id, agentId), proposal);
+  publicationDetails(id: string, agentId: string, runId: string) {
+    return publicationDetails(this.workspace(id, agentId), runId);
   }
 
-  confirmPublication(id: string, agentId: string, key: string, confirmation: Confirmation) {
-    return confirmPublication(this.workspace(id, agentId), key, confirmation);
+  reviewPublication(id: string, agentId: string, proposal: Proposal, runId?: string) {
+    return reviewPublication(this.workspace(id, agentId), proposal, runId);
+  }
+
+  confirmPublication(id: string, agentId: string, key: string, confirmation: Confirmation,
+      binding?: { runId: string; lookupOnly: boolean }) {
+    return confirmPublication(this.workspace(id, agentId), key, confirmation, binding?.runId, binding?.lookupOnly);
   }
 
   publicationStatus(id: string, agentId: string) { return publicationStatus(this.workspace(id, agentId)); }
@@ -184,10 +189,11 @@ export class ProjectRegistry {
     return withLease(target, 1, lease => runTools(lease, profile, job, invoke, pi));
   }
 
-  async runBatches<T>(id: string, agentId: string, batches: readonly ((files: string) => Promise<T>)[], signal?: AbortSignal) {
+  async runBatches<T>(id: string, agentId: string, batches: readonly ((files: string) => Promise<T>)[],
+      signal?: AbortSignal, runId?: string) {
     const target = this.workspace(id, agentId);
     if (target.record.profile) throw new Error('Coding workspaces require the scoped runner.');
-    return runBatches(target, batches, signal);
+    return runBatches(target, batches, signal, runId);
   }
 
   async withWriter<T>(id: string, agentId: string, use: (files: string) => Promise<T>): Promise<T> {

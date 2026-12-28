@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Relay v1 local Git publication fixture",
+  "oneOf": [{"$ref":"#/$defs/status"}, {"$ref":"#/$defs/preview"}, {"$ref":"#/$defs/receipt"}],
+  "$defs": {
+    "id": {"$ref":"./changes.schema.json#/$defs/id"},
+    "revision": {"$ref":"./changes.schema.json#/$defs/revision"},
+    "oid": {"type":"string", "pattern":"^[0-9a-f]{40}([0-9a-f]{24})?$"},
+    "nullableTip": {"oneOf":[{"type":"null"}, {"$ref":"#/$defs/oid"}]},
+    "branch": {"type":"string", "pattern":"^relay/[0-9a-f-]{36}$"},
+    "checkpoint": {"type":"string", "pattern":"^[0-9]{4}-[0-9a-f]{64}$"},
+    "action": {"enum":["keep_working", "commit_only", "commit_and_push", "push_existing"]},
+    "message": {"type":"string", "maxLength":1024},
+    "request": {
+      "type":"object", "additionalProperties":false, "required":["runId", "action", "message"],
+      "properties": {"runId":{"$ref":"#/$defs/id"}, "action":{"$ref":"#/$defs/action"}, "message":{"$ref":"#/$defs/message"}}
+    },
+    "confirmation": {
+      "type":"object", "additionalProperties":false, "required":["runId", "action", "message", "revision"],
+      "properties": {"runId":{"$ref":"#/$defs/id"}, "action":{"$ref":"#/$defs/action"}, "message":{"$ref":"#/$defs/message"}, "revision":{"$ref":"#/$defs/revision"}}
+    },
+    "delta": {
+      "type":"object", "additionalProperties":false, "required":["files", "additions", "deletions", "excluded"],
+      "properties": {
+        "files":{"type":"array", "maxItems":50, "items":{
+          "$ref":"./changes.schema.json#/properties/files/items", "type":"object",
+          "properties":{"binary":{"const":false}, "truncated":{"const":false}}
+        }},
+        "additions":{"type":"integer", "minimum":0}, "deletions":{"type":"integer", "minimum":0}, "excluded":{"const":[]}
+      }
+    },
+    "destination": {
+      "oneOf":[{"type":"null"}, {
+        "type":"object", "additionalProperties":false, "required":["id", "branch", "expectedTip"],
+        "properties":{"id":{"$ref":"#/$defs/id"}, "branch":{"$ref":"#/$defs/branch"}, "expectedTip":{"$ref":"#/$defs/nullableTip"}}
+      }]
+    },
+    "outgoing": {
+      "type":"object", "additionalProperties":false, "required":["id", "parent", "tree", "message", "timestamp", "changes"],
+      "properties": {
+        "id":{"$ref":"#/$defs/oid"}, "parent":{"$ref":"#/$defs/oid"}, "tree":{"$ref":"#/$defs/oid"},
+        "message":{"$ref":"#/$defs/message"}, "timestamp":{"type":"string"}, "changes":{"$ref":"#/$defs/delta"}
+      }
+    },
+    "receipt": {
+      "type":"object", "additionalProperties":false,
+      "required":["agentId", "runId", "projectId", "synthetic", "branch", "localTip", "checkpoint", "revision", "action", "destination", "status", "recordedAt"],
+      "properties": {
+        "agentId":{"$ref":"#/$defs/id"}, "runId":{"$ref":"#/$defs/id"}, "projectId":{"const":"publication-demo"}, "synthetic":{"const":true},
+        "branch":{"$ref":"#/$defs/branch"}, "localTip":{"$ref":"#/$defs/oid"}, "checkpoint":{"$ref":"#/$defs/checkpoint"},
+        "revision":{"$ref":"#/$defs/revision"}, "action":{"$ref":"#/$defs/action"}, "destination":{"$ref":"#/$defs/destination"},
+        "status":{"enum":["local_only", "remote_unknown", "pushed", "kept"]}, "recordedAt":{"type":"string"}
+      }
+    },
+    "status": {
+      "type":"object", "additionalProperties":false,
+      "required":["agentId", "runId", "projectId", "synthetic", "base", "branch", "localTip", "remoteTip", "status", "checkpoint", "timestamp", "tests", "actions", "suggestedMessage", "changes", "lastReceipt"],
+      "properties": {
+        "agentId":{"$ref":"#/$defs/id"}, "runId":{"$ref":"#/$defs/id"}, "projectId":{"const":"publication-demo"}, "synthetic":{"const":true},
+        "base":{"$ref":"#/$defs/oid"}, "branch":{"$ref":"#/$defs/branch"}, "localTip":{"$ref":"#/$defs/oid"}, "remoteTip":{"$ref":"#/$defs/nullableTip"},
+        "status":{"enum":["local_only", "remote_unknown", "pushed"]}, "checkpoint":{"$ref":"#/$defs/checkpoint"}, "timestamp":{"type":"string"}, "tests":{"const":"not_run"},
+        "actions":{"type":"array", "uniqueItems":true, "items":{"$ref":"#/$defs/action"}}, "suggestedMessage":{"$ref":"#/$defs/message"},
+        "changes":{"$ref":"#/$defs/delta"}, "lastReceipt":{"oneOf":[{"type":"null"}, {"$ref":"#/$defs/receipt"}]}
+      }
+    },
+    "preview": {
+      "type":"object", "additionalProperties":false,
+      "required":["agentId", "runId", "projectId", "synthetic", "base", "branch", "tip", "checkpoint", "timestamp", "tests", "action", "message", "revision", "destination", "outgoing", "changes"],
+      "properties": {
+        "agentId":{"$ref":"#/$defs/id"}, "runId":{"$ref":"#/$defs/id"}, "projectId":{"const":"publication-demo"}, "synthetic":{"const":true},
+        "base":{"$ref":"#/$defs/oid"}, "branch":{"$ref":"#/$defs/branch"}, "tip":{"$ref":"#/$defs/oid"},
+        "checkpoint":{"$ref":"#/$defs/checkpoint"}, "timestamp":{"type":"string"}, "tests":{"const":"not_run"},
+        "action":{"$ref":"#/$defs/action"}, "message":{"$ref":"#/$defs/message"}, "revision":{"$ref":"#/$defs/revision"},
+        "destination":{"$ref":"#/$defs/destination"}, "outgoing":{"type":"array", "maxItems":32, "items":{"$ref":"#/$defs/outgoing"}},
+        "changes":{"oneOf":[{"type":"null"},{"$ref":"#/$defs/delta"}]}
+      }
+    }
+  }
+}

@@ -140,12 +140,33 @@ export function verifyBranch(repo: string, branch: string, commit: string) {
   if (result.toString() !== `${ref} commit ${commit}:\n`) throw new Error('Missing or changed Git branch.');
 }
 
-export function importBundle(repo: string, base: Base, bundle: Buffer) {
-  const format = objectFormat(base);
+function initialize(repo: string, branch: string, format: 'sha1' | 'sha256') {
   if (!lstatSync(repo).isDirectory() || readdirSync(repo).length) throw new Error('Expected a fresh Git directory.');
-  git(repo, ['init', '--quiet', '--bare', '--template=', `--initial-branch=${base.branch}`, `--object-format=${format}`, '.']);
+  git(repo, ['init', '--quiet', '--bare', '--template=', `--initial-branch=${branch}`, `--object-format=${format}`, '.']);
   // A new, unpublished, template-free bare repository owned solely by this library.
   writeFileSync(join(repo, 'config'), bareConfig(format), { flush: true });
+}
+
+// Fixed seed, no desktop checkout, caller-selected files, refs or identity.
+// Only used by the separate local publication fixture when first provisioned.
+export function greetingBundle(repo: string) {
+  const branch = 'main';
+  initialize(repo, branch, 'sha256');
+  const files = [
+    { path: 'README.md', data: Buffer.from('# Greetings\n\nA disposable local Git example.\n'), mode: 0o600 },
+    { path: 'greeting.txt', data: Buffer.from('Hello!\n'), mode: 0o600 },
+    { path: 'old.txt', data: Buffer.from('Old greeting\n'), mode: 0o600 },
+  ];
+  const tree = writeTree(repo, files, 64);
+  const identity = 'Relay Fixture <fixture@example.invalid> 1700000000 +0000';
+  const commit = object(repo, 'commit', Buffer.from(`tree ${tree}\nauthor ${identity}\ncommitter ${identity}\n\nGreetings base\n`), 64);
+  verifyBare(repo, { branch, commit });
+  createBranch(repo, branch, commit);
+  return { branch, commit, bundle: git(repo, ['bundle', 'create', '-', 'refs/heads/main']) };
+}
+
+export function importBundle(repo: string, base: Base, bundle: Buffer) {
+  initialize(repo, base.branch, objectFormat(base));
   verifyBare(repo, base);
   // No paths, refspecs or remote helpers. Read one immutable in-memory copy from
   // stdin. A fresh empty repo cannot satisfy incremental bundle prerequisites.

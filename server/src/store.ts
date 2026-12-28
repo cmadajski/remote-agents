@@ -81,6 +81,12 @@ export class Store {
     return this.agent(String(row.agentId));
   }
 
+  // Reserve before dispatch to the isolated publication worker. A duplicate
+  // may only look up an existing receipt, never restart an uncertain action.
+  reservePublication(key: string, request: string, agentId: string) {
+    this.db.prepare('INSERT INTO idempotency_keys VALUES(?,?,?)').run(key, request, agentId);
+  }
+
   review(agentId: string, revision: string): ReviewReceipt | null {
     const row = this.db.prepare('SELECT * FROM reviews WHERE agentId=? AND revision=?').get(agentId, revision);
     return row ? row as unknown as ReviewReceipt : null;

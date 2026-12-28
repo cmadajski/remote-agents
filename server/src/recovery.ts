@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { join } from 'node:path';
 import type { Profile } from './coding.ts';
-import type { Terminal } from './domain.ts';
+import { uuid, type Terminal } from './domain.ts';
 import { checkPath, ignoredPaths, limits } from './git-base.ts';
 import {
   byPath, directory, inspectTree, readPrivate, readTreeFile, syncDirectory, type TreeFile, writeTree,
@@ -13,7 +13,7 @@ type Workspace = { version: number; projectId: string; agentId: string; baseComm
 export type Target = { dir: string; repo: string; record: Workspace };
 type Exclusion = { path: string; reason: 'secret-name' | 'generated' | 'ignored' };
 type Coverage = { files: ReturnType<typeof describe>; excluded: Exclusion[]; deleted: string[] };
-type Event = { kind: 'baseline' | 'periodic' } | { kind: 'final'; outcome: Terminal; requireHistory?: boolean; tests?: TestStatus };
+type Event = { kind: 'baseline' | 'periodic' } | { kind: 'final'; outcome: Terminal; requireHistory?: boolean; tests?: TestStatus; runId?: string };
 type TestStatus = 'passed' | 'failed' | 'not_run';
 type Manifest = Coverage & Event & { version: 1; workspace: Workspace; sequence: number; timestamp: string };
 type Point = Manifest & { id: string };
@@ -83,7 +83,8 @@ function readPoint(target: Target, id: string, pending = false) {
       (header.sequence === 1) !== (header.kind === 'baseline') || !['baseline', 'periodic', 'final'].includes(header.kind) ||
       (header.kind === 'final' && (!['succeeded', 'failed', 'cancelled', 'interrupted'].includes(header.outcome) ||
         (header.requireHistory !== undefined && typeof header.requireHistory !== 'boolean') ||
-        (header.tests !== undefined && !['passed', 'failed', 'not_run'].includes(header.tests)))) ||
+        (header.tests !== undefined && !['passed', 'failed', 'not_run'].includes(header.tests)) ||
+        (header.runId !== undefined && (typeof header.runId !== 'string' || !uuid.test(header.runId))))) ||
       !Array.isArray(header.files) || !Array.isArray(header.excluded) || !Array.isArray(header.deleted) ||
       header.files.length + header.excluded.length > limits.files || header.deleted.length > limits.files) {
     throw new Error('Invalid checkpoint manifest or workspace binding.');
@@ -203,7 +204,7 @@ export interface Lease {
   prepareWrite(path: string, content: string): void;
   prepareTest(): void;
   periodic(edit?: { path: string; content: string }): void;
-  finish(outcome: Terminal, requireHistory?: boolean, tests?: TestStatus): void;
+  finish(outcome: Terminal, requireHistory?: boolean, tests?: TestStatus, runId?: string): void;
 }
 
 function acquire(target: Target) {
@@ -317,7 +318,10 @@ export async function withLease<T>(target: Target & { verifyGit(): void }, minim
         testing = true;
       },
       periodic(edit) { checkpoint({ kind: 'periodic' }, edit); requireSpace(target.dir); },
-      finish(outcome, requireHistory, tests) { checkpoint({ kind: 'final', outcome, requireHistory, tests }); release = true; },
+      finish(outcome, requireHistory, tests, runId) {
+        checkpoint({ kind: 'final', outcome, requireHistory, tests, runId });
+        release = true;
+      },
     });
   } finally {
     if (release) {
@@ -329,7 +333,9 @@ export async function withLease<T>(target: Target & { verifyGit(): void }, minim
   }
 }
 
-export async function runBatches<T>(target: Target & { verifyGit(): void }, requested: readonly ((files: string) => Promise<T>)[], signal?: AbortSignal) {
+export async function runBatches<T>(target: Target & { verifyGit(): void }, requested: readonly ((files: string) => Promise<T>)[],
+    signal?: AbortSignal, runId?: string) {
+  if (runId !== undefined && !uuid.test(runId)) throw new Error('Invalid run binding.');
   const batches = [...requested]; // capacity and finality must not change across awaits
   if (!batches.length) throw new Error('Expected at least one batch.');
   return withLease(target, batches.length, async lease => {
@@ -340,12 +346,12 @@ export async function runBatches<T>(target: Target & { verifyGit(): void }, requ
         results.push(await batch(lease.files));
         signal?.throwIfAborted();
       } catch (error) {
-        lease.finish(signal?.aborted ? 'cancelled' : 'failed');
+        lease.finish(signal?.aborted ? 'cancelled' : 'failed', undefined, undefined, runId);
         throw error;
       }
       if (i + 1 < batches.length) lease.periodic();
     }
-    lease.finish('succeeded');
+    lease.finish('succeeded', undefined, undefined, runId);
     return results;
   });
 }

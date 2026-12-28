@@ -39,14 +39,14 @@ paths:
                       properties:
                         id: {type: string}
                         name: {type: string}
-                        executionProfileIds: {type: array, items: {enum: [scratch, demo-read, demo-write]}}
+                        executionProfileIds: {type: array, items: {enum: [scratch, demo-read, demo-write, fixture-edit]}}
                         environments:
                           type: array
                           items:
                             type: object
                             required: [id, name]
                             properties:
-                              id: {enum: [python-demo, assets-demo]}
+                              id: {enum: [python-demo, assets-demo, local-git]}
                               name: {type: string}
         default: {$ref: '#/components/responses/Problem'}
   /models:
@@ -85,7 +85,7 @@ paths:
                 properties: {agents: {type: array, items: {$ref: '#/components/schemas/Agent'}}}
         default: {$ref: '#/components/responses/Problem'}
     post:
-      summary: Enqueue scratch or (mock review_fixture only) a simulated review
+      summary: Enqueue scratch or the specific synthetic project advertised by the opt-in mock
       parameters: [{$ref: '#/components/parameters/Key'}]
       requestBody:
         required: true
@@ -96,9 +96,9 @@ paths:
               additionalProperties: false
               required: [projectId, executionProfileId, modelId, prompt]
               properties:
-                projectId: {enum: [scratch, review-demo]}
-                executionProfileId: {enum: [scratch, demo-read, demo-write]}
-                environmentId: {enum: [python-demo, assets-demo]}
+                projectId: {enum: [scratch, review-demo, publication-demo]}
+                executionProfileId: {enum: [scratch, demo-read, demo-write, fixture-edit]}
+                environmentId: {enum: [python-demo, assets-demo, local-git]}
                 modelId: {type: string, minLength: 1, maxLength: 256}
                 prompt: {$ref: '#/components/schemas/Prompt'}
               oneOf:
@@ -107,6 +107,13 @@ paths:
                 - properties:
                     projectId: {const: review-demo}
                     executionProfileId: {enum: [demo-read, demo-write]}
+                    environmentId: {enum: [python-demo, assets-demo]}
+                    modelId: {const: mock/fixture}
+                  required: [environmentId]
+                - properties:
+                    projectId: {const: publication-demo}
+                    executionProfileId: {const: fixture-edit}
+                    environmentId: {const: local-git}
                     modelId: {const: mock/fixture}
                   required: [environmentId]
       responses:
@@ -180,6 +187,51 @@ paths:
             application/json:
               schema: {$ref: './changes.schema.json#/$defs/receipt'}
         default: {$ref: '#/components/responses/Problem'}
+  /agents/{id}/publication:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      summary: Verify checkpoint, local and disposable destination status (mock publication_fixture only)
+      responses:
+        '200':
+          description: Fresh comparison to local tip and latest receipt for this checkpoint, if any
+          content:
+            application/json:
+              schema: {$ref: './publication.schema.json#/$defs/status'}
+        default: {$ref: '#/components/responses/Problem'}
+  /agents/{id}/publication/preview:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      summary: Review one local Git action without executing it (mock publication_fixture only)
+      requestBody:
+        required: true
+        description: Nonblank commit message for commit actions, empty string otherwise.
+        content:
+          application/json:
+            schema: {$ref: './publication.schema.json#/$defs/request'}
+      responses:
+        '200':
+          description: Exact action including complete outgoing history for a push and proposed delta for a commit
+          content:
+            application/json:
+              schema: {$ref: './publication.schema.json#/$defs/preview'}
+        default: {$ref: '#/components/responses/Problem'}
+  /agents/{id}/publication/confirm:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      summary: Explicitly confirm the latest verified preview (mock publication_fixture only)
+      parameters: [{$ref: '#/components/parameters/Key'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: './publication.schema.json#/$defs/confirmation'}
+      responses:
+        '200':
+          description: Historical receipt, not necessarily delivered. A reserved key never dispatches again.
+          content:
+            application/json:
+              schema: {$ref: './publication.schema.json#/$defs/receipt'}
+        default: {$ref: '#/components/responses/Problem'}
   /agents/{id}/events:
     parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/After'}]
     get:
@@ -220,8 +272,8 @@ components:
       properties:
         id: {type: string}
         projectId: {type: string}
-        executionProfileId: {enum: [scratch, demo-read, demo-write], default: scratch}
-        environmentId: {enum: [null, python-demo, assets-demo]}
+        executionProfileId: {enum: [scratch, demo-read, demo-write, fixture-edit], default: scratch}
+        environmentId: {enum: [null, python-demo, assets-demo, local-git]}
         modelId: {type: string}
         title: {type: string}
         state: {enum: [queued, starting, running, cancel_requested, succeeded, failed, cancelled, interrupted]}
