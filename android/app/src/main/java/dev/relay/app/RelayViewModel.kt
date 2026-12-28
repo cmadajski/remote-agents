@@ -17,8 +17,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class Screen { Loading, Settings, Agents, NewAgent, Detail, Review, Publication }
-
 data class Dashboard(
     val agents: List<Agent> = emptyList(),
     val refreshed: Instant? = null,
@@ -29,7 +27,7 @@ data class Dashboard(
     val availableProjects = projects.filter {
         when (it.id) {
             REVIEW_PROJECT -> health?.reviewFixture == true
-            PUBLICATION_PROJECT -> health?.publicationFixture == true
+            in publicationProjects -> health?.allowsPublication(it.id) == true
             else -> true
         }
     }
@@ -45,12 +43,18 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     private var monitor: Job? = null
     private var pageRead: Job? = null
     private var foreground = false
+    private var root = Screen.Agents
+    private var detailId: String? = null
     private var launchAttempt by mutableStateOf<Submission<Launch>?>(null)
     private var replyAttempt by mutableStateOf<Submission<FollowUp>?>(null)
 
     var screen by mutableStateOf(Screen.Loading)
         private set
     var dashboard by mutableStateOf(Dashboard())
+        private set
+    internal var history by mutableStateOf(HistoryState())
+        private set
+    internal var metrics by mutableStateOf<HostMetrics?>(null)
         private set
     var timeline by mutableStateOf<Timeline?>(null)
         private set
@@ -70,6 +74,8 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     var reply by mutableStateOf("")
     val origin get() = api?.origin
     val retryLaunch get() = launchAttempt?.body == draft
+    val canPreselect get() = draft.canPreselect(launchAttempt != null)
+    val fromHistory get() = root == Screen.History
     val retryReply get() = replyAttempt?.body?.prompt == reply
 
     init {
@@ -92,32 +98,68 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun navigate(next: Screen) {
+        val enteringHistory = screen.isTab && next == Screen.History
+        if (next.isTab) root = next
         screen = next
         error = null
         review = ReviewState()
         publication = PublicationState()
         if (next != Screen.Detail) {
+            detailId = null
             timeline = null
             reply = ""
             replyAttempt = null
         }
-        refresh()
+        reconnect(if (enteringHistory) HistoryRead.Latest else HistoryRead.Resume)
     }
 
     fun back() {
         if (busy || api == null) return
-        if (screen == Screen.Review || screen == Screen.Publication) {
+        val previous = screen.backTo(root)
+        if (previous == Screen.Detail) {
             cancelPageRead()
-            screen = Screen.Detail // Keep this agent's stream, cursor and follow-up draft.
-        } else navigate(Screen.Agents)
+            screen = previous // Keep this agent's stream, cursor and follow-up draft.
+        } else navigate(previous)
+    }
+
+    fun selectTab(next: Screen) {
+        if (screen.isTab && next.isTab && next != screen && !busy) navigate(next)
     }
 
     fun settings() = navigate(Screen.Settings)
     fun newAgent() = navigate(Screen.NewAgent)
 
+    fun newFromProject(id: String) {
+        if (screen != Screen.Projects || !online || !canPreselect || dashboard.availableProjects.none { it.id == id }) return
+        draft = draft.chooseProject(id)
+        newAgent()
+    }
+
     fun open(agent: Agent) {
+        detailId = agent.id
         timeline = Timeline(agent)
         navigate(Screen.Detail)
+    }
+
+    fun openCurrentAgent(id: String) {
+        if (screen != Screen.History || history.runs.none { it.agentId == id }) return
+        // A historical run is not an agent snapshot. Start replay only with a fresh GET /agents/{id}.
+        detailId = id
+        navigate(Screen.Detail)
+    }
+
+    internal fun filterHistory(filter: HistoryFilter) {
+        if (screen != Screen.History || filter == history.filter) return
+        history = history.filtered(filter)
+        reconnect(HistoryRead.Latest)
+    }
+
+    fun searchHistory(text: String) {
+        history = history.copy(search = text)
+    }
+
+    fun moreHistory() {
+        if (screen == Screen.History && !history.loading && history.nextBefore != null) reconnect(HistoryRead.More)
     }
 
     fun refresh() {
@@ -130,11 +172,11 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
             if (busy) return
             if (review.stale != null) review = ReviewState()
         }
-        reconnect()
+        reconnect(HistoryRead.Latest)
     }
 
     // Detail and both review screens share a monitor. Commands survive rotation.
-    private fun reconnect() {
+    private fun reconnect(read: HistoryRead = HistoryRead.Resume) {
         monitor?.cancel()
         cancelPageRead()
         online = false
@@ -143,24 +185,37 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
         if (!foreground) return
         monitor = viewModelScope.launch {
             when (screen) {
-                Screen.Detail, Screen.Review, Screen.Publication -> watch(client, checkNotNull(timeline).agent.id)
-                Screen.Agents, Screen.NewAgent -> poll(client)
+                Screen.Detail, Screen.Review, Screen.Publication -> watch(client, checkNotNull(detailId))
+                Screen.Agents, Screen.Projects, Screen.NewAgent, Screen.Host, Screen.History -> poll(client, read)
                 else -> Unit
             }
         }
     }
 
-    private suspend fun poll(client: RelayApi) {
-        var loadCatalog = screen == Screen.NewAgent || dashboard.health == null
+    private suspend fun poll(client: RelayApi, read: HistoryRead) {
+        var loadCatalog = true
+        if (screen == Screen.History) history = history.copy(loading = true)
         while (true) {
             try {
                 val health = client.health()
-                if (health != dashboard.health) loadCatalog = true
-                val projects = if (loadCatalog) client.projects() else dashboard.projects
-                val models = if (loadCatalog) client.models() else dashboard.models
-                val agents = client.agents()
-                dashboard = Dashboard(agents, Instant.now(), health, projects, models)
-                loadCatalog = false
+                when (screen) {
+                    Screen.Host -> {
+                        val sample = client.host(health)
+                        currentCoroutineContext().ensureActive()
+                        dashboard = dashboard.copy(health = health)
+                        metrics = sample
+                    }
+                    Screen.History -> readHistory(client, health, read)
+                    else -> {
+                        if (health != dashboard.health || screen == Screen.Projects) loadCatalog = true
+                        val projects = if (loadCatalog) client.projects() else dashboard.projects
+                        val models = if (loadCatalog) client.models() else dashboard.models
+                        val agents = client.agents()
+                        currentCoroutineContext().ensureActive()
+                        dashboard = Dashboard(agents, Instant.now(), health, projects, models)
+                        loadCatalog = false
+                    }
+                }
                 connection = "Online"
                 online = true
             } catch (e: CancellationException) {
@@ -169,10 +224,33 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                 currentCoroutineContext().ensureActive()
                 online = false
                 connection = e.userMessage()
-                if (e is HttpFailure && e.authentication) return
+                if (screen != Screen.History && e is HttpFailure && e.authentication) return
+            }
+            // History is an explicit snapshot, not a moving window under the user's scroll position.
+            if (screen == Screen.History) {
+                history = history.copy(loading = false)
+                return
             }
             delay(15_000)
         }
+    }
+
+    private suspend fun readHistory(client: RelayApi, health: Health, read: HistoryRead) {
+        if (!health.hasHistory) {
+            dashboard = dashboard.copy(health = health)
+            history = HistoryState()
+            return
+        }
+        if (read == HistoryRead.Latest || dashboard.health != health || history.loadedAt == null) {
+            val projects = client.projects()
+            val models = client.models()
+            dashboard = dashboard.copy(health = health, projects = projects, models = models)
+        }
+        if (read == HistoryRead.Resume && history.loadedAt != null) return
+        val before = if (read == HistoryRead.More) checkNotNull(history.nextBefore) else null
+        val page = checkNotNull(client.history(health, history.filter, before))
+        currentCoroutineContext().ensureActive()
+        history = history.merge(page, before, Instant.now())
     }
 
     private suspend fun watch(client: RelayApi, id: String) {
@@ -181,10 +259,12 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 connection = "Replaying events…"
                 val snapshot = client.agent(id)
-                if (snapshot.projectId == REVIEW_PROJECT || snapshot.projectId == PUBLICATION_PROJECT) {
+                if (snapshot.projectId == REVIEW_PROJECT || snapshot.projectId in publicationProjects) {
                     dashboard = dashboard.copy(health = client.health())
                 }
-                updateTimeline(checkNotNull(timeline).snapshot(snapshot))
+                currentCoroutineContext().ensureActive()
+                val current = timeline
+                if (current == null) timeline = Timeline(snapshot) else updateTimeline(current.snapshot(snapshot))
                 while (!checkNotNull(timeline).caughtUp) {
                     val cursor = checkNotNull(timeline).cursor
                     val page = client.events(id, cursor)
@@ -213,6 +293,8 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                 online = false
                 connection = if (e is SequenceGap) "Missing events." else e.userMessage()
                 if (e is HttpFailure && e.authentication) return
+                // A past run need not have an accessible current agent. Leave Retry and Back available.
+                if (timeline == null && (e is IllegalArgumentException || e is HttpFailure && e.status == 404)) return
                 connection += " Reconnecting…"
                 delay(backoff + Random.nextLong(backoff / 2))
                 backoff = (backoff * 2).coerceAtMost(30_000L)
@@ -435,6 +517,9 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     private fun reset(next: RelayApi?) {
         api = next
         dashboard = Dashboard()
+        history = HistoryState()
+        metrics = null
+        root = Screen.Agents
         draft = Launch("", "", "")
         launchAttempt = null
         navigate(if (next == null) Screen.Settings else Screen.Agents)
@@ -453,7 +538,7 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     fun followUp() = command {
         val current = timeline ?: return@command
         if (screen != Screen.Detail || !online || !current.canFollowUp || !reply.validPrompt()) return@command
-        if (current.agent.projectId == PUBLICATION_PROJECT && !current.agent.publicationFixture(dashboard.health)) return@command
+        if (current.agent.projectId in publicationProjects && !current.agent.publicationFixture(dashboard.health)) return@command
         val submission = replyAttempt.forRequest(FollowUp(reply))
         replyAttempt = submission
         val snapshot = checkNotNull(api).followUp(current.agent.id, submission)

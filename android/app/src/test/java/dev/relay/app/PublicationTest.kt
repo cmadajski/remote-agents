@@ -78,6 +78,34 @@ class PublicationTest {
             timeline.copy(agent = agent.copy(state = RunState.failed)))) assertFalse(other.canPublish(mock))
     }
 
+    @Test fun scopedTestModeCannotBorrowAReceiptOrPublishUntestedWork() {
+        val health = Health(1, "mock", listOf("coding_fixture"))
+        val scoped = agent.copy(projectId = CODING_PROJECT, executionProfileId = CODING_PROFILE,
+            environmentId = CODING_ENVIRONMENT)
+        assertTrue(scoped.publicationFixture(health))
+        assertFalse(agent.publicationFixture(health))
+        assertFalse(scoped.publicationFixture(Health(1, "mock", listOf("publication_fixture"))))
+        assertFalse(scoped.publicationFixture(health.copy(adapter = "pi")))
+        assertFalse(scoped.publicationFixture(health.copy(capabilities = listOf("publication_fixture", "coding_fixture"))))
+        val success = status.copy(projectId = CODING_PROJECT, tests = "passed")
+        success.validate(id)
+        val untested = success.copy(tests = "not_run")
+        assertThrows(IllegalArgumentException::class.java) { untested.validate(id) }
+        assertThrows(IllegalArgumentException::class.java) { success.copy(tests = "failed").validate(id) }
+        assertThrows(IllegalArgumentException::class.java) {
+            view.copy(projectId = CODING_PROJECT).validate(id, request)
+        }
+        val rejected = success.copy(tests = "failed", actions = emptyList())
+        rejected.validate(id)
+        val failed = scoped.copy(state = RunState.failed)
+        assertNull(PublicationState().checked(failed, rejected).request(PublishAction.Commit, true))
+        assertEquals(STALE_PUBLICATION, PublicationState().checked(failed, success).stale)
+        assertEquals(STALE_PUBLICATION, PublicationState().checked(scoped, status).stale)
+        assertThrows(IllegalArgumentException::class.java) {
+            pending.recorded(view, receipt.copy(projectId = CODING_PROJECT))
+        }
+    }
+
     @Test fun authenticatedReadsOneShotPreviewAndOnlyConfirmGetsAKey() = runBlocking {
         val path = "/api/v1/agents/$id/publication"
         val api = api {

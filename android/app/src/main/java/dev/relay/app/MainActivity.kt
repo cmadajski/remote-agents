@@ -8,14 +8,21 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.time.Instant
@@ -58,7 +65,7 @@ private val colors = darkColorScheme(
 fun RelayTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = colors) {
         Surface(Modifier.fillMaxSize(), color = colors.background) {
-            Column(Modifier.safeDrawingPadding().imePadding().padding(horizontal = 16.dp)) { content() }
+            Column(Modifier.safeDrawingPadding().imePadding()) { content() }
         }
     }
 }
@@ -71,7 +78,7 @@ fun Header(title: String, back: (() -> Unit)? = null, action: @Composable () -> 
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
         if (back != null) TextButton(onClick = back) { Text("Back") }
         Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge,
-            maxLines = 2, overflow = TextOverflow.Ellipsis)
+            fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         action()
     }
     HorizontalDivider()
@@ -90,8 +97,13 @@ fun Status(state: RunState) {
         RunState.failed, RunState.interrupted -> MaterialTheme.colorScheme.error
         RunState.cancelled -> Muted
     }
-    Surface(shape = MaterialTheme.shapes.small, color = color.copy(alpha = 0.1f)) {
-        Text(state.label, Modifier.padding(horizontal = 8.dp, vertical = 4.dp), color, style = MaterialTheme.typography.labelLarge)
+    Surface(shape = RoundedCornerShape(24.dp), color = color.copy(alpha = 0.1f),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.18f))) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Spacer(Modifier.size(8.dp).background(color, CircleShape))
+            Text(state.label, color = color, style = MaterialTheme.typography.labelLarge)
+        }
     }
 }
 
@@ -107,20 +119,39 @@ fun Connection(message: String, online: Boolean, refresh: () -> Unit) {
 private fun Relay(vm: RelayViewModel) {
     val canBack = vm.screen != Screen.Agents && vm.origin != null
     BackHandler(enabled = canBack || vm.busy) { vm.back() }
-    when (vm.screen) {
-        Screen.Loading -> CircularProgressIndicator()
-        Screen.Settings -> Settings(vm.origin, vm.busy, vm.error, vm::connect, vm::forget, vm::back)
-        Screen.Agents -> AgentList(vm.dashboard, vm.origin.orEmpty(), vm.online, vm.connection,
-            vm::refresh, vm::settings, vm::newAgent, vm::open)
-        Screen.NewAgent -> NewAgent(vm.dashboard, vm.origin.orEmpty(), vm.online, vm.connection,
-            vm.draft, vm.busy, vm.retryLaunch, vm.error, { vm.draft = it }, vm::launch, vm::refresh, vm::back)
-        Screen.Detail -> vm.timeline?.let { history ->
-            Detail(history, vm.dashboard, vm.online, vm.connection, vm.reply, vm.busy, vm.retryReply, vm.error,
-                { vm.reply = it }, vm::followUp, vm::stop, vm::refresh, vm::back, vm::openReview, vm::openPublication)
+    val agentsScroll = rememberLazyListState()
+    // Preserve scroll through detail, rotation and pagination, but start a new snapshot at the top.
+    val historyScroll = key(vm.history.loadedAt) { rememberLazyListState() }
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 16.dp)) {
+            when (vm.screen) {
+                Screen.Loading -> CircularProgressIndicator()
+                Screen.Settings -> Settings(vm.origin, vm.busy, vm.error, vm::connect, vm::forget, vm::back)
+                Screen.Agents -> AgentList(vm.dashboard, vm.origin.orEmpty(), vm.online, vm.connection,
+                    vm::refresh, vm::settings, vm::newAgent, vm::open, agentsScroll)
+                Screen.Projects -> ProjectList(vm.dashboard, vm.origin.orEmpty(), vm.online, vm.connection,
+                    vm::refresh, vm.canPreselect, vm::newFromProject, vm::newAgent, { vm.selectTab(Screen.Host) })
+                Screen.History -> HistoryList(vm.dashboard, vm.history, historyScroll, vm.online, vm.connection,
+                    vm::refresh, vm::filterHistory, vm::searchHistory, vm::moreHistory, vm::openCurrentAgent)
+                Screen.Host -> HostPanel(vm.origin.orEmpty(), vm.dashboard.health, vm.metrics, vm.online,
+                    vm.connection, vm::refresh, vm::settings)
+                Screen.NewAgent -> NewAgent(vm.dashboard, vm.origin.orEmpty(), vm.online, vm.connection,
+                    vm.draft, vm.busy, vm.retryLaunch, vm.error, { vm.draft = it }, vm::launch, vm::refresh, vm::back)
+                Screen.Detail -> {
+                    val timeline = vm.timeline
+                    if (timeline == null) {
+                        Header("Current agent", vm::back)
+                        Connection(vm.connection, vm.online, vm::refresh)
+                    } else Detail(timeline, vm.dashboard, vm.online, vm.connection, vm.reply, vm.busy, vm.retryReply,
+                        vm.error, { vm.reply = it }, vm::followUp, vm::stop, vm::refresh, vm::back,
+                        vm::openReview, vm::openPublication, vm.fromHistory)
+                }
+                Screen.Review -> Review(vm.review, vm.dashboard.project(REVIEW_PROJECT), vm.online, vm.connection,
+                    vm.busy, vm::editMessage, vm::loadMore, vm::decide, vm::refresh, vm::back)
+                Screen.Publication -> Publication(vm.publication, vm.online, vm.connection, vm.busy,
+                    vm::editPublication, vm::previewPublication, vm::confirmPublication, vm::refresh, vm::back)
+            }
         }
-        Screen.Review -> Review(vm.review, vm.dashboard.project(REVIEW_PROJECT), vm.online, vm.connection,
-            vm.busy, vm::editMessage, vm::loadMore, vm::decide, vm::refresh, vm::back)
-        Screen.Publication -> Publication(vm.publication, vm.online, vm.connection, vm.busy,
-            vm::editPublication, vm::previewPublication, vm::confirmPublication, vm::refresh, vm::back)
+        if (vm.screen.isTab) DashboardNavigation(vm.screen, vm::selectTab)
     }
 }

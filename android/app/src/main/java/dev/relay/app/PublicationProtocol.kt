@@ -8,6 +8,24 @@ internal const val PUBLICATION_NAME = "Greetings · local Git demo"
 internal const val PUBLICATION_PROFILE = "fixture-edit"
 internal const val PUBLICATION_ENVIRONMENT = "local-git"
 internal const val PUBLICATION_MODEL = "mock/fixture"
+internal const val CODING_PROJECT = "coding-demo"
+internal const val CODING_PROFILE = "scripted-edit"
+internal const val CODING_ENVIRONMENT = "python-double"
+internal const val CODING_NAME = "Answer · scripted Pi test"
+internal val publicationProjects = setOf(PUBLICATION_PROJECT, CODING_PROJECT)
+internal fun publicationName(id: String) = if (id == CODING_PROJECT) CODING_NAME else PUBLICATION_NAME
+internal fun Health.allowsPublication(id: String) = when (id) {
+    PUBLICATION_PROJECT -> publicationFixture
+    CODING_PROJECT -> adapter == "mock" && "coding_fixture" in capabilities &&
+        "publication_fixture" !in capabilities && "review_fixture" !in capabilities
+    else -> false
+}
+
+private fun validTests(project: String, tests: String) = when (project) {
+    PUBLICATION_PROJECT -> tests == "not_run"
+    CODING_PROJECT -> tests in setOf("passed", "failed", "not_run")
+    else -> false
+}
 
 internal enum class PublishAction(val wire: String, val label: String, val commit: Boolean, val push: Boolean) {
     Commit("commit_only", "Commit only", true, false),
@@ -102,7 +120,7 @@ private fun PublicationDestination?.validate(action: PublishAction, branch: Stri
 
 internal fun PublicationReceipt.validate(id: String) {
     val kind = requireNotNull(publicationAction(action))
-    require(agentId == id && publicationUuid.matches(runId) && projectId == PUBLICATION_PROJECT && synthetic &&
+    require(agentId == id && publicationUuid.matches(runId) && projectId in publicationProjects && synthetic &&
         branch == "relay/$id" && point.matches(checkpoint) && oid.matches(localTip) &&
         revisionPattern.matches(revision) && recordedAt.validTime())
     destination.validate(kind, branch, localTip.length)
@@ -114,8 +132,8 @@ internal fun PublicationReceipt.validate(id: String) {
 }
 
 internal fun PublicationStatus.validate(id: String) {
-    require(agentId == id && publicationUuid.matches(runId) && projectId == PUBLICATION_PROJECT && synthetic &&
-        branch == "relay/$id" && point.matches(checkpoint) && timestamp.validTime() && tests == "not_run" &&
+    require(agentId == id && publicationUuid.matches(runId) && validTests(projectId, tests) && synthetic &&
+        branch == "relay/$id" && point.matches(checkpoint) && timestamp.validTime() &&
         oid.matches(base) && localTip.validOid(base.length) && (remoteTip == null || remoteTip.validOid(base.length)))
     require(when (status) {
         "pushed" -> remoteTip == localTip && localTip != base
@@ -124,18 +142,22 @@ internal fun PublicationStatus.validate(id: String) {
         else -> false
     })
     require(actions.distinct() == actions && actions.all { publicationAction(it) != null } && suggestedMessage.validProposal())
+    if (projectId == CODING_PROJECT && tests != "passed") {
+        require(actions.all { it == "keep_working" } && (tests != "failed" || actions.isEmpty()))
+    }
     changes.validate()
     lastReceipt?.let {
         it.validate(id)
-        require(it.localTip == localTip && it.runId == runId && it.checkpoint == checkpoint)
+        require(it.projectId == projectId && it.localTip == localTip && it.runId == runId && it.checkpoint == checkpoint)
     }
 }
 
 internal fun PublicationPreview.validate(id: String, request: PublicationRequest) {
     val kind = requireNotNull(publicationAction(action))
     require(agentId == id && runId == request.runId && action == request.action && message == request.message &&
-        projectId == PUBLICATION_PROJECT && synthetic && branch == "relay/$id" && point.matches(checkpoint) &&
-        timestamp.validTime() && tests == "not_run" && revisionPattern.matches(revision) &&
+        validTests(projectId, tests) && synthetic && branch == "relay/$id" && point.matches(checkpoint) &&
+        timestamp.validTime() && tests != "failed" && revisionPattern.matches(revision) &&
+        (projectId != CODING_PROJECT || kind == PublishAction.Keep || tests == "passed") &&
         oid.matches(base) && tip.validOid(base.length))
     require((changes != null) == kind.commit)
     changes?.let { require(it.files.isNotEmpty()); it.validate() }

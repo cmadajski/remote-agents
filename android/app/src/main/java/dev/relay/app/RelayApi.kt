@@ -117,17 +117,26 @@ class RelayApi internal constructor(private val credentials: Credentials, privat
         }
     }
 
+    internal suspend inline fun <reified T> dashboardGet(path: String, query: Map<String, String> = emptyMap()): T {
+        require((path == "host" && query.isEmpty()) || (path == "history" &&
+            query.keys.all { it in setOf("limit", "before", "state", "projectId") }))
+        val url = route(path).newBuilder().apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }.build()
+        return execute(request(url).build())
+    }
+
     suspend fun health() = execute<Health>(request(route("health")).build()).also {
         require(it.version == 1 && it.adapter in setOf("mock", "pi"))
     }
 
     suspend fun projects() = execute<Projects>(request(route("projects")).build()).projects
         .mapNotNull { project ->
-            if (project.id == PUBLICATION_PROJECT) {
-                val environment = project.environments.singleOrNull { it.id == PUBLICATION_ENVIRONMENT }
-                    ?: return@mapNotNull null
-                project.copy(name = PUBLICATION_NAME, executionProfileIds = listOf(PUBLICATION_PROFILE),
-                    environments = listOf(environment)).takeIf { PUBLICATION_PROFILE in project.executionProfileIds }
+            if (project.id in publicationProjects) {
+                val coding = project.id == CODING_PROJECT
+                val profile = if (coding) CODING_PROFILE else PUBLICATION_PROFILE
+                val env = if (coding) CODING_ENVIRONMENT else PUBLICATION_ENVIRONMENT
+                val environment = project.environments.singleOrNull { it.id == env } ?: return@mapNotNull null
+                project.copy(name = publicationName(project.id), executionProfileIds = listOf(profile),
+                    environments = listOf(environment)).takeIf { profile in project.executionProfileIds }
             } else if (project.id == REVIEW_PROJECT) {
                 val profiles = project.executionProfileIds.filter { it in demoProfiles }
                 val environments = project.environments.filter { it.id in demoEnvironments }

@@ -49,7 +49,7 @@ internal fun Publication(
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(PUBLICATION_NAME, style = MaterialTheme.typography.titleLarge)
+                    Text(publicationName(status.projectId), style = MaterialTheme.typography.titleLarge)
                     Caption(PUBLICATION_NOTICE, color = Attention)
                     if (view != null) Text("Preview · ${view.kind.label}", style = MaterialTheme.typography.titleMedium)
                     StatusSummary(status)
@@ -135,7 +135,10 @@ private fun StatusSummary(status: PublicationStatus) {
     Code("Remote tip $remote")
     Caption("Verified checkpoint · ${status.timestamp}")
     Code(status.checkpoint)
-    Caption("Tests: not run", color = Attention)
+    if (status.projectId == CODING_PROJECT) {
+        Caption("Simulated Python tests · ${status.tests.replace('_', ' ')} (Podman double)", color = Attention)
+        if (status.tests != "passed") Caption("Git changes blocked. A fresh successful test is required on this run.")
+    } else Caption("Tests: not run", color = Attention)
 }
 
 @Composable
@@ -181,7 +184,8 @@ private fun ConfirmPublication(view: PublicationPreview, dismiss: () -> Unit, co
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Caption(PUBLICATION_NOTICE, color = Attention)
-                Text(PUBLICATION_NAME)
+                Text(publicationName(view.projectId))
+                if (view.projectId == CODING_PROJECT) Caption("Test results are simulated.", color = Attention)
                 Code(view.branch)
                 Code("Local tip ${view.tip}")
                 if (view.kind.commit) Text("Create one commit:\n${view.message}")

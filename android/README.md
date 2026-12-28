@@ -1,6 +1,6 @@
 # Relay for Android · Scratch and synthetic review
 
-Standalone Kotlin / Compose client for a single private Relay v1 host. The host owns the agents. This app provides **Agents**, **New agent**, **Agent detail**, **Settings** and separate opt-in **Review changes** and **Review local Git** screens for synthetic projects. There is no embedded VPN, provider integration, shell, writable workspace or background service.
+Standalone Kotlin / Compose client for a single private Relay v1 host. The host owns the agents. The bottom bar has **Agents**, **Projects**, **History** and **Host**. Launch, agent detail and settings are separate screens, with opt-in **Review changes** and **Review local Git** for synthetic projects. There is no embedded VPN, provider integration, shell, writable workspace or background service.
 
 ## Build
 
@@ -63,6 +63,16 @@ Only the separate `mock` advertising `publication_fixture` offers **Greetings ·
 
 A receipt is historical. Only a fresh status read can establish delivery. Disconnect, changed scope or a new run invalidates the preview. The app checks status after confirmation, on reconnect or after an ambiguous failure; it never replays a confirmation automatically. If a matching receipt is absent, an explicit identical retry after a new preview can reuse the in-memory request key. After rejection, use **Push existing to local fixture** with fresh confirmation, not another commit. On uncertainty see the [walkthrough and offline Kotlin-to-Git test](../docs/publication-demo.md). Publication responses have a separate 512 KiB cap. No device or listener is needed for that test.
 
+## Phase 2H · Scripted coding integration
+
+The [Kotlin-to-Pi test](../docs/coding-publication.md) is the only end-to-end host offering **Answer · scripted Pi test**. It uses a scripted loopback provider, temporary synthetic workspaces and a Podman double. The review explicitly labels simulated tests. A failed turn permits inspection only; missing tests block commit and push even after a previous pass. No normal daemon, real repository or device access.
+
+## Phase 2I · Projects, History and Host
+
+- **Projects** shows the host's supported catalog and active counts from the latest 50 agents. Select a project to prefill a new launch. If an existing draft or retry would be overwritten, continue that draft instead. No repository browser, registration or filesystem paths.
+- **History** lists settled runs, including individual follow-ups. Filter by state or project; load older pages and search loaded titles locally. Refresh from the top to see newly settled runs. Tap a row to fetch the **current** conversation for its agent. This neither restores a past run nor replays a command. Back returns to the loaded history.
+- **Host** shows the configured adapter, worker counts and sampled CPU, memory and state-filesystem readings. Unavailable readings are not zero, cached readings are not live, and reachability is not provider or VPN health. Read the [measurement and privacy notes](../docs/dashboard.md). The screen offers no service controls. Older hosts without the matching capabilities remain usable.
+
 ## Planned QR code pairing
 
 **Not implemented yet.** The goal is to pair once without typing a long token, then reconnect silently using Android Keystore.
@@ -82,6 +92,6 @@ Keep manual entry available if camera access is denied or the workstation is rem
 
 ## Checks
 
-JVM fixtures intercept requests without network I/O and cover origin/auth policy, v1 routes and bodies, UUID retries, cancel headers, prompt limits, safe errors, event ordering, delta replacement, run gating, demo selection, paginated review, stale changes and receipts. Compose device tests use deterministic data for launch validation, stop confirmation, settlement and the confirmed review flow. `./gradlew --offline :app:assembleDebugAndroidTest` builds the test APK without running it. Device tests also check Android's cleartext policy. For the opt-in socket binding test run `./gradlew -PrelayTailnetIp="$ip" -Pandroid.testInstrumentationRunnerArguments.relayCheckVpn=true :app:connectedDebugAndroidTest` with the phone unlocked and Tailscale connected; it creates a VPN socket without contacting a host. `PreviewAgents` uses fixture data only.
+Default JVM fixtures intercept requests without network I/O and cover origin/auth policy, v1 routes and bodies, UUID retries, cancel headers, prompt limits, safe errors, event ordering, delta replacement, run gating, demo selection, paginated review, stale changes and receipts, dashboard navigation, paging and metrics. Compose device tests use deterministic data for the four tabs, launch validation, stop confirmation, settlement and the confirmed review flow. `./gradlew --offline :app:assembleDebugAndroidTest` builds the test APK without running it. Device tests also check Android's cleartext policy. For the opt-in socket binding test run `./gradlew -PrelayTailnetIp="$ip" -Pandroid.testInstrumentationRunnerArguments.relayCheckVpn=true :app:connectedDebugAndroidTest` with the phone unlocked and Tailscale connected; it creates a VPN socket without contacting a host. `PreviewAgents` uses fixture data only.
 
 For a device smoke test, use a **mock** host first: verify bad credentials fail, launch two scratch sessions, rotate and background the phone during output, then reopen and check for missing or duplicated text. Confirm follow-up reaches only the selected settled session. Dismiss Stop once, then confirm it; verify the server rejects stale run IDs and the UI reflects the actual outcome. Check token persistence after app restart and clearing via Settings. A real Pi smoke test is separate and requires operator approval.

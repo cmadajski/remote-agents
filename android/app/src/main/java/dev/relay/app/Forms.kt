@@ -93,6 +93,8 @@ fun Prompt(label: String, value: String, enabled: Boolean, change: (String) -> U
 
 internal fun Launch.chooseProject(id: String) = when (id) {
     projectId -> this
+    CODING_PROJECT -> copy(projectId = id, executionProfileId = CODING_PROFILE,
+        environmentId = CODING_ENVIRONMENT, modelId = PUBLICATION_MODEL)
     PUBLICATION_PROJECT -> copy(projectId = id, executionProfileId = PUBLICATION_PROFILE,
         environmentId = PUBLICATION_ENVIRONMENT, modelId = PUBLICATION_MODEL)
     else -> copy(projectId = id, executionProfileId = if (id == REVIEW_PROJECT) "" else "scratch", environmentId = null)
@@ -136,12 +138,16 @@ fun NewAgent(
             Caption(PUBLICATION_NOTICE, color = Attention)
             Caption("Fixed greeting edits · $PUBLICATION_ENVIRONMENT · $PUBLICATION_PROFILE")
             Caption("The prompt is saved, not run. The first turn edits a greeting, adds a visits file and removes an old sample.")
-        } else if (draft.projectId == REVIEW_PROJECT || draft.projectId == PUBLICATION_PROJECT) {
+        } else if (draft.projectId == CODING_PROJECT && projects.any { it.id == CODING_PROJECT }) {
+            Caption(PUBLICATION_NOTICE, color = Attention)
+            Caption("Scripted Pi · $CODING_ENVIRONMENT · $CODING_PROFILE")
+            Caption("Fixed example with simulated tests. No live inference or real container.")
+        } else if (draft.projectId == REVIEW_PROJECT || draft.projectId in publicationProjects) {
             Caption("Demo unavailable. Choose another project.", color = Attention)
         } else {
             Caption("Throwaway scratch. No writable project workspace.")
         }
-        val models = dashboard.models.filter { draft.projectId != PUBLICATION_PROJECT || it.id == PUBLICATION_MODEL }
+        val models = dashboard.models.filter { draft.projectId !in publicationProjects || it.id == PUBLICATION_MODEL }
         Selector("Model", models.map { it.id to it.name }, draft.modelId, !busy) {
             edit(draft.copy(modelId = it))
         }

@@ -3,6 +3,7 @@ package dev.relay.app
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -10,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -17,9 +19,9 @@ import androidx.compose.ui.unit.dp
 import java.time.Duration
 import java.time.Instant
 
-private fun elapsed(agent: Agent, refreshed: Instant?): String = runCatching {
-    val end = if (agent.state.active) refreshed else Instant.parse(agent.updatedAt)
-    val seconds = Duration.between(Instant.parse(agent.createdAt), end).seconds.coerceAtLeast(0)
+internal fun elapsed(created: String, end: Instant?): String = runCatching {
+    val seconds = Duration.between(Instant.parse(created), end).seconds
+    require(seconds >= 0)
     when {
         seconds >= 3600 -> "${seconds / 3600}h ${seconds / 60 % 60}m"
         seconds >= 60 -> "${seconds / 60}m ${seconds % 60}s"
@@ -28,13 +30,30 @@ private fun elapsed(agent: Agent, refreshed: Instant?): String = runCatching {
 }.getOrDefault("—")
 
 @Composable
+internal fun ProjectStatus(name: String, state: RunState) {
+    // Leave room for the full state at accessibility font sizes.
+    if (LocalDensity.current.fontScale > 1.3f) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(name, style = MaterialTheme.typography.titleMedium)
+            Status(state)
+        }
+    } else {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            Status(state)
+        }
+    }
+}
+
+@Composable
 fun AgentList(
     dashboard: Dashboard, origin: String, online: Boolean, connection: String, refresh: () -> Unit,
     settings: () -> Unit, newAgent: () -> Unit, open: (Agent) -> Unit,
+    scroll: LazyListState = rememberLazyListState(),
 ) {
     Header("Relay") { TextButton(onClick = settings) { Text("Settings") } }
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 88.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(bottom = 88.dp)) {
             item {
                 Connection(connection, online, refresh)
                 Caption(origin, color = MaterialTheme.colorScheme.primary)
@@ -50,21 +69,18 @@ fun AgentList(
             items(dashboard.agents, key = { it.id }) { agent ->
                 Column(Modifier.fillMaxWidth().clickable { open(agent) }.padding(vertical = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(dashboard.project(agent.projectId), Modifier.weight(1f),
-                            style = MaterialTheme.typography.titleMedium)
-                        Status(agent.state)
-                    }
+                    ProjectStatus(dashboard.project(agent.projectId), agent.state)
                     Text(agent.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Caption("${dashboard.model(agent.modelId)}  ·  ${elapsed(agent, dashboard.refreshed)} elapsed")
+                    val end = if (agent.state.active) dashboard.refreshed else runCatching { Instant.parse(agent.updatedAt) }.getOrNull()
+                    Caption("${dashboard.model(agent.modelId)}  ·  ${elapsed(agent.createdAt, end)} elapsed")
                 }
                 HorizontalDivider()
             }
         }
-        if (online) ExtendedFloatingActionButton(
+        if (online) FloatingActionButton(
             onClick = newAgent, modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = 16.dp),
             containerColor = MaterialTheme.colorScheme.primary,
-        ) { Text("+  New agent") }
+        ) { Icon(DashboardIcons.Add, contentDescription = "New agent") }
     }
 }
 
@@ -73,7 +89,7 @@ fun Detail(
     history: Timeline, dashboard: Dashboard, online: Boolean, connection: String, reply: String,
     busy: Boolean, retry: Boolean, error: String?, edit: (String) -> Unit, send: () -> Unit,
     stop: (String) -> Unit, refresh: () -> Unit, back: () -> Unit, review: () -> Unit,
-    publication: () -> Unit = {},
+    publication: () -> Unit = {}, fromHistory: Boolean = false,
 ) {
     val agent = history.agent
     var confirming by remember(agent.runId, agent.state.canStop) { mutableStateOf(false) }
@@ -101,7 +117,7 @@ fun Detail(
         Caption("${dashboard.model(agent.modelId)} · ${dashboard.health?.label.orEmpty()}",
             Modifier.weight(1f))
     }
-    Connection(connection, online, refresh)
+    Connection(if (fromHistory) "Current agent · $connection" else connection, online, refresh)
     HorizontalDivider()
 
     val scroll = rememberLazyListState()
@@ -121,7 +137,7 @@ fun Detail(
                         }
                     }
                 }
-                if (agent.projectId == PUBLICATION_PROJECT) {
+                if (agent.projectId in publicationProjects) {
                     Caption(PUBLICATION_NOTICE, color = Attention)
                     if (history.canPublish(dashboard.health)) {
                         OutlinedButton(onClick = publication, enabled = online && !busy, modifier = Modifier.fillMaxWidth()) {
@@ -130,7 +146,7 @@ fun Detail(
                     }
                 }
                 when {
-                    agent.projectId == PUBLICATION_PROJECT && !agent.publicationFixture(dashboard.health) ->
+                    agent.projectId in publicationProjects && !agent.publicationFixture(dashboard.health) ->
                         Caption("Local Git demo unavailable.", color = Attention)
                     history.canFollowUp -> {
                         HorizontalDivider()
@@ -185,5 +201,12 @@ private fun PreviewAgents() {
     val sample = Agent("test", "Scratch", "Fixture", "Exercise the test tool", RunState.running, "r1", time, time, 1)
     val dashboard = Dashboard(listOf(sample, sample.copy(id = "test2", state = RunState.cancelled)),
         Instant.parse(time), Health(1, "mock"))
-    RelayTheme { AgentList(dashboard, "https://example.invalid", true, "Online", {}, {}, {}, {}) }
+    RelayTheme {
+        Column(Modifier.fillMaxSize()) {
+            Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
+                AgentList(dashboard, "https://example.invalid", true, "Online", {}, {}, {}, {})
+            }
+            DashboardNavigation(Screen.Agents) {}
+        }
+    }
 }

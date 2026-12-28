@@ -1,12 +1,12 @@
 package dev.relay.app
 
-internal fun Agent.publicationFixture(health: Health?) = health?.publicationFixture == true &&
-    projectId == PUBLICATION_PROJECT && executionProfileId == PUBLICATION_PROFILE &&
-    environmentId == PUBLICATION_ENVIRONMENT && modelId == PUBLICATION_MODEL &&
+internal fun Agent.publicationFixture(health: Health?) = health?.allowsPublication(projectId) == true &&
+    Launch(projectId, modelId, "", executionProfileId, environmentId).validScope() &&
     publicationUuid.matches(id) && publicationUuid.matches(runId)
 
-internal fun Timeline.canPublish(health: Health?) = agent.publicationFixture(health) &&
-    agent.state == RunState.succeeded && canFollowUp
+// A failed scripted turn can be inspected, but never acted upon.
+internal fun Timeline.canPublish(health: Health?) = agent.publicationFixture(health) && canFollowUp &&
+    (agent.state == RunState.succeeded || (agent.projectId == CODING_PROJECT && agent.state == RunState.failed))
 
 internal const val STALE_PUBLICATION = "Publication changed. Refresh and preview the current action again."
 
@@ -24,7 +24,8 @@ internal data class PublicationState(
     fun invalidate() = copy(fresh = false, loading = false, preview = null)
 
     fun checked(agent: Agent, current: PublicationStatus): PublicationState {
-        if (current.agentId != agent.id || current.runId != agent.runId || current.projectId != agent.projectId) {
+        if (current.agentId != agent.id || current.runId != agent.runId || current.projectId != agent.projectId ||
+            (agent.state != RunState.succeeded && current.actions.isNotEmpty())) {
             return PublicationState(stale = STALE_PUBLICATION)
         }
         val last = current.lastReceipt?.takeIf { it.runId == agent.runId }
@@ -41,6 +42,7 @@ internal data class PublicationState(
     fun request(action: PublishAction, enabled: Boolean): PublicationRequest? {
         val view = status ?: return null
         if (!ready(enabled) || preview != null || action.wire !in view.actions) return null
+        if (view.projectId == CODING_PROJECT && view.tests != "passed" && action != PublishAction.Keep) return null
         if (action.commit && view.changes.files.isEmpty()) return null
         if (action.push && view.status == "remote_unknown") return null
         if (action == PublishAction.Push && (view.changes.files.isNotEmpty() || view.status == "pushed" ||
@@ -73,7 +75,7 @@ internal data class PublicationState(
 
     fun recorded(view: PublicationPreview, result: PublicationReceipt): PublicationState {
         // RelayApi checked agent, run, action and revision. Also bind the receipt to the displayed target.
-        require(result.checkpoint == view.checkpoint && result.destination == view.destination &&
+        require(result.projectId == view.projectId && result.checkpoint == view.checkpoint && result.destination == view.destination &&
             result.localTip.length == view.tip.length && (result.localTip != view.tip) == (view.changes != null))
         return invalidate().copy(attempt = null, receipt = result)
     }
