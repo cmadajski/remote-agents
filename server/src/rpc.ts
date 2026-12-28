@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { type Config, workerEnv } from './config.ts';
 import type { Activity, Outcome } from './domain.ts';
@@ -40,9 +40,25 @@ function launch(config: Config, job: Job, mockDelay: number, fixtureDir?: string
 
 // One process at a time per agent. Reopen the same Pi session on an explicit follow-up.
 export function rpcWorker(config: Config, mockDelay = 600, fixtureDir?: string): Worker {
-  return async job => {
+  return rpcProcess(job => {
     if (!config.models.includes(job.modelId)) throw new Error('Model is no longer allowed.');
-    const child = launch(config, job, mockDelay, fixtureDir);
+    return launch(config, job, mockDelay, fixtureDir);
+  });
+}
+
+// Only the separate synthetic coding worker attaches a private tool channel.
+export interface ToolBridge {
+  check(name: string, id: string, event: Record<string, unknown>): void;
+  idle(): boolean;
+  close(): Promise<void>;
+}
+
+export function rpcProcess(
+  start: (job: Job) => ChildProcessWithoutNullStreams,
+  connect?: (child: ChildProcessWithoutNullStreams, job: Job, fail: () => void) => ToolBridge,
+): Worker {
+  return async job => {
+    const child = start(job);
     return new Promise<Outcome>(resolve => {
       let outcome: Outcome | undefined;
       let prompted = false;
@@ -58,6 +74,7 @@ export function rpcWorker(config: Config, mockDelay = 600, fixtureDir?: string):
       const startup = setTimeout(() => fail('Agent did not accept the prompt.'), 30_000);
       const deadline = setTimeout(() => fail('Run time limit exceeded.'), 15 * 60_000);
 
+      const bridge = connect?.(child, job, () => fail('Private tool channel failed.'));
       function kill() {
         if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
         try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already gone */ }
@@ -65,6 +82,7 @@ export function rpcWorker(config: Config, mockDelay = 600, fixtureDir?: string):
       function finish(result: Outcome) {
         if (outcome) return;
         outcome = result;
+        void bridge?.close();
         clearTimeout(flushTimer);
         child.stdin.end(); // RPC orderly shutdown; allow Pi to flush its session before another run
         killTimer = setTimeout(kill, 3000);
@@ -74,6 +92,7 @@ export function rpcWorker(config: Config, mockDelay = 600, fixtureDir?: string):
         if (outcome) return;
         if (!prompted) return finish({ state: 'cancelled' });
         child.stdin.write('{"type":"abort","id":"stop"}\n');
+        void bridge?.close();
         cancelTimer = setTimeout(() => { finish({ state: 'cancelled' }); kill(); }, 3000);
       }
       function emit(event: Activity) {
@@ -93,6 +112,7 @@ export function rpcWorker(config: Config, mockDelay = 600, fixtureDir?: string):
       function checkSettled() {
         if (!accepted || settled === undefined) return;
         if (settled || lastStop === 'aborted') finish({ state: 'cancelled' });
+        else if (bridge && !bridge.idle()) fail('Incomplete tool call.');
         else if (lastStop === 'stop') finish({ state: 'succeeded' });
         else fail('Pi did not finish a successful assistant response.');
       }
@@ -153,7 +173,9 @@ export function rpcWorker(config: Config, mockDelay = 600, fixtureDir?: string):
           case 'tool_execution_start':
           case 'tool_execution_end': {
             const { toolName: name, toolCallId, isError } = record;
-            if (name !== 'fixture_read' || typeof toolCallId !== 'string' || toolCallId.length > 256) throw new Error();
+            if (typeof name !== 'string' || typeof toolCallId !== 'string' || toolCallId.length > 256) throw new Error();
+            if (bridge) bridge.check(name, toolCallId, record);
+            else if (name !== 'fixture_read') throw new Error();
             if (record.type === 'tool_execution_start') emit({ type: 'tool.started', payload: { name, toolCallId } });
             else if (typeof isError === 'boolean') emit({
               type: 'tool.finished', payload: { name, toolCallId, status: isError ? 'error' : 'success' },
@@ -177,9 +199,11 @@ export function rpcWorker(config: Config, mockDelay = 600, fixtureDir?: string):
       child.on('error', () => fail('Pi process unavailable.'));
       child.stdin.on('error', () => fail('Pi input closed.'));
       child.stdout.on('error', () => fail('Pi output closed.'));
-      child.on('close', () => {
+      child.on('close', async () => {
         job.signal.removeEventListener('abort', cancel);
         for (const timer of [killTimer, deadline, cancelTimer, startup, flushTimer]) clearTimeout(timer);
+        // Pi stopping does not imply that a dispatched writer has stopped.
+        if (bridge) await bridge.close();
         resolve(outcome ?? { state: 'interrupted', message: 'Pi exited before settling.' });
       });
       job.signal.addEventListener('abort', cancel, { once: true });
