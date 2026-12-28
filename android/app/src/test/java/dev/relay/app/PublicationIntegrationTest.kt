@@ -1,74 +1,17 @@
 package dev.relay.app
 
-import java.io.File
-import java.util.UUID
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
-import okhttp3.Protocol
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
-import okio.Buffer
 import org.junit.Assert.*
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 // Opt-in Linux host check: exercise the real Kotlin client and review state
 // against Fastify and local Git without a device or paired credential.
 // Only the explicitly opted-in Pi test uses a scripted loopback provider.
 class PublicationIntegrationTest {
-    @Test(timeout = 60_000) fun clientToLocalGitAndBack() = bridge(null, ::exercise)
+    @Test(timeout = 60_000) fun clientToLocalGitAndBack() = fixtureBridge(Fixture.Publication, check = ::exercise)
 
-    @Test(timeout = 120_000) fun scriptedPiTestsAndRevalidation() {
-        val pi = System.getenv("RELAY_CODING_E2E_PI")
-        assumeTrue("Set RELAY_CODING_E2E_PI to the absolute Pi 1.9.0 path", !pi.isNullOrBlank())
-        require(File(pi!!).isAbsolute)
-        bridge(pi, ::coding)
-    }
-
-    private fun bridge(pi: String?, check: suspend (RelayApi) -> Unit) {
-        val node = System.getenv("RELAY_PUBLICATION_E2E_NODE")
-        assumeTrue("Set RELAY_PUBLICATION_E2E_NODE to an absolute Node 24 path", !node.isNullOrBlank())
-        require(File(node!!).isAbsolute)
-        val server = File("../../server").canonicalFile
-        require(File(server, "test/publication-bridge.ts").isFile)
-        val process = ProcessBuilder(node, "test/publication-bridge.ts").directory(server).apply {
-            environment().clear()
-            environment()["PATH"] = "/usr/bin"
-            if (pi != null) environment()["RELAY_CODING_E2E_PI"] = pi
-            redirectError(ProcessBuilder.Redirect.INHERIT)
-        }.start()
-        val input = process.inputStream.bufferedReader()
-        val output = process.outputStream.bufferedWriter()
-        try {
-            val token = UUID.randomUUID().toString()
-            output.write("$token\n")
-            val client = transport.newBuilder().addInterceptor { chain ->
-                val request = chain.request()
-                val frame = buildJsonObject {
-                    put("method", request.method)
-                    put("path", request.url.encodedPath + (request.url.encodedQuery?.let { "?$it" } ?: ""))
-                    put("auth", request.header("Authorization"))
-                    put("key", request.header("Idempotency-Key"))
-                    request.body?.let { put("payload", Buffer().apply { it.writeTo(this) }.readUtf8()) }
-                }
-                output.write("$frame\n")
-                output.flush()
-                val result = Json.parseToJsonElement(checkNotNull(input.readLine())).jsonObject
-                Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
-                    .code(result.getValue("status").jsonPrimitive.int).message("test")
-                    .body(result.getValue("body").jsonPrimitive.content.toResponseBody()).build()
-            }.build()
-            val api = RelayApi(Credentials(parseOrigin("https://fixture.example.invalid")!!, token), client)
-            runBlocking { check(api) }
-        } finally {
-            output.close()
-            if (!process.waitFor(10, TimeUnit.SECONDS)) process.destroyForcibly()
-            input.close()
-            assertEquals(0, process.exitValue())
-        }
-    }
+    @Test(timeout = 120_000) fun scriptedPiTestsAndRevalidation() = fixtureBridge(Fixture.Coding, check = ::coding)
 
     private suspend fun coding(api: RelayApi) {
         val health = api.health()

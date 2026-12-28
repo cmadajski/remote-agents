@@ -16,8 +16,7 @@ internal val publicationProjects = setOf(PUBLICATION_PROJECT, CODING_PROJECT)
 internal fun publicationName(id: String) = if (id == CODING_PROJECT) CODING_NAME else PUBLICATION_NAME
 internal fun Health.allowsPublication(id: String) = when (id) {
     PUBLICATION_PROJECT -> publicationFixture
-    CODING_PROJECT -> adapter == "mock" && "coding_fixture" in capabilities &&
-        "publication_fixture" !in capabilities && "review_fixture" !in capabilities
+    CODING_PROJECT -> onlyFixture("coding_fixture")
     else -> false
 }
 

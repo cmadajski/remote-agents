@@ -22,6 +22,8 @@ For [Phase 2I](dashboard.md), `GET /history` and `GET /host` are authenticated r
 
 For [Phase 2K](input-fixture.md), `(cd server && node --test test/input.test.ts)` exercises bounded confirmations with an offline RPC peer. `(cd server && RELAY_TEST_PI="$(command -v pi)" npm run test:input)` checks approval, denial and cancellation on real Pi with a scripted loopback provider. No service option, inference, new database migration or phone UI.
 
+For [Phase 2L](input-fixture.md#phase-2l--kotlin-replay-and-explicit-answers), run the offline JVM state checks and optionally the Kotlin-to-Pi pipe test with explicit absolute Node and Pi paths. No device, live provider or server configuration required. An HTTP acknowledgement is not evidence of Pi execution.
+
 ## Local exercise
 
 With the mock running, use a second private Bash terminal with `curl`, `uuidgen` and `jq`. Keep shell tracing off. Read the Relay token interactively; do not put it on a command line or in a URL.

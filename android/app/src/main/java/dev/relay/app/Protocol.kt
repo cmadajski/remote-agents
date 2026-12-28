@@ -12,9 +12,11 @@ internal val wire = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 @Serializable
 data class Health(val version: Int, val adapter: String, val capabilities: List<String> = emptyList()) {
     val label get() = if (adapter == "mock") "Mock · test only" else "Pi · fixture tool only"
-    private val plainMock get() = adapter == "mock" && "coding_fixture" !in capabilities
-    val reviewFixture get() = plainMock && "review_fixture" in capabilities && "publication_fixture" !in capabilities
-    val publicationFixture get() = plainMock && "publication_fixture" in capabilities && "review_fixture" !in capabilities
+    internal fun onlyFixture(name: String) = version == 1 && adapter == "mock" &&
+        capabilities.singleOrNull { it.endsWith("_fixture") } == name
+    val reviewFixture get() = onlyFixture("review_fixture")
+    val publicationFixture get() = onlyFixture("publication_fixture")
+    internal val inputFixture get() = onlyFixture("input_fixture") && "replay" in capabilities
 }
 
 internal const val REVIEW_PROJECT = "review-demo"
@@ -98,6 +100,7 @@ data class Launch(
 ) {
     internal fun validScope() = when (projectId) {
         REVIEW_PROJECT -> executionProfileId in demoProfiles && environmentId in demoEnvironments
+        INPUT_PROJECT -> executionProfileId == INPUT_PROFILE && environmentId == null && modelId == "mock/fixture"
         CODING_PROJECT -> executionProfileId == CODING_PROFILE &&
             environmentId == CODING_ENVIRONMENT && modelId == PUBLICATION_MODEL
         PUBLICATION_PROJECT -> executionProfileId == PUBLICATION_PROFILE &&

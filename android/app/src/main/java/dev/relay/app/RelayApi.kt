@@ -130,7 +130,11 @@ class RelayApi internal constructor(private val credentials: Credentials, privat
 
     suspend fun projects() = execute<Projects>(request(route("projects")).build()).projects
         .mapNotNull { project ->
-            if (project.id in publicationProjects) {
+            if (project.id == INPUT_PROJECT) {
+                project.copy(name = "Station · confirmation test").takeIf {
+                    it.executionProfileIds == listOf(INPUT_PROFILE) && it.environments.isEmpty()
+                }
+            } else if (project.id in publicationProjects) {
                 val coding = project.id == CODING_PROJECT
                 val profile = if (coding) CODING_PROFILE else PUBLICATION_PROFILE
                 val env = if (coding) CODING_ENVIRONMENT else PUBLICATION_ENVIRONMENT
@@ -220,8 +224,7 @@ class RelayApi internal constructor(private val credentials: Credentials, privat
     }
 
     // Even HTTP follow-ups such as 503 + Retry-After: 0 must not repeat a POST.
-    private fun publicationPost(id: String, operation: String, json: String, key: UUID? = null): Request {
-        val url = publicationRoute(id).newBuilder().addPathSegment(operation).build()
+    private fun oneShotPost(url: HttpUrl, json: String, key: UUID? = null): Request {
         val builder = request(url)
         if (key != null) builder.header("Idempotency-Key", key.toString())
         return builder.post(object : RequestBody() {
@@ -231,6 +234,28 @@ class RelayApi internal constructor(private val credentials: Credentials, privat
             override fun isOneShot() = true
             override fun writeTo(sink: BufferedSink) { sink.write(bytes) }
         }).build()
+    }
+
+    private fun publicationPost(id: String, operation: String, json: String, key: UUID? = null) =
+        oneShotPost(publicationRoute(id).newBuilder().addPathSegment(operation).build(), json, key)
+
+    // A 204 only records the decision. Read input.resolved and run.settled via replay.
+    internal suspend fun answerInput(question: StationQuestion, submission: Submission<InputAnswer>) {
+        require(question.runId == submission.body.runId &&
+            listOf(question.agentId, question.runId, question.requestId).all(inputUuid::matches))
+        val url = agentRoute(question.agentId, "inputs").newBuilder().addPathSegment(question.requestId).build()
+        val post = oneShotPost(url, wire.encodeToString(submission.body), submission.key)
+        withContext(Dispatchers.IO) {
+            client().newCall(post).execute().use { response ->
+                if (!response.isSuccessful) {
+                    val source = response.body?.source()
+                    val code = if (source == null || source.request(4097)) null else
+                        runCatching { wire.decodeFromString<Problem>(source.readUtf8()).code }.getOrNull()
+                    throw HttpFailure(response.code, "Station confirmation rejected", code)
+                }
+                require(response.code == 204 && response.body?.source()?.request(1) != true)
+            }
+        }
     }
 
     suspend fun publication(id: String): PublicationStatus =

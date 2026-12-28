@@ -73,6 +73,10 @@ The [Kotlin-to-Pi test](../docs/coding-publication.md) is the only end-to-end ho
 - **History** lists settled runs, including individual follow-ups. Filter by state or project; load older pages and search loaded titles locally. Refresh from the top to see newly settled runs. Tap a row to fetch the **current** conversation for its agent. This neither restores a past run nor replays a command. Back returns to the loaded history.
 - **Host** shows the configured adapter, worker counts and sampled CPU, memory and state-filesystem readings. Unavailable readings are not zero, cached readings are not live, and reachability is not provider or VPN health. Read the [measurement and privacy notes](../docs/dashboard.md). The screen offers no service controls. Older hosts without the matching capabilities remain usable.
 
+## Phase 2L · Confirmation client test
+
+The [Kotlin confirmation check](../docs/input-fixture.md#phase-2l--kotlin-replay-and-explicit-answers) exercises `InputSession` and `RelayApi` against a test-only Pi fixture. It requires an explicit decision for a current, replayed station question. The check covers expiry, stale decisions, a lost reply, denial and cancellation. No input project in the launch UI, live approval permissions or phone changes. The real-CLI integration requires separate Node and Pi path opt-ins; ordinary JVM tests use interceptors only.
+
 ## Planned QR code pairing
 
 **Not implemented yet.** The goal is to pair once without typing a long token, then reconnect silently using Android Keystore.

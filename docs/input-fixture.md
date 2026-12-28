@@ -25,4 +25,23 @@ The [real CLI test](../server/test/input-local.ts) uses a fresh private HOME, ag
 - A decision consumes the live responder. Commit the `input.resolved` event and global retry key together **before** writing `confirmed: true` or `false` to that child. Pi's [extension UI protocol](https://github.com/earendil-works/pi/blob/v1.9.0/packages/coding-agent/docs/rpc-extension-ui.md) has no command acknowledgement for this response. A recorded decision means **zero or one dispatch**, not proof of delivery. Never resend to recover a lost response. A prior decision cannot resolve a later turn, authorize Git, expand scope or resume a worker.
 - A failed or lost worker with a pending question gets an interrupted resolution; normal stop gets a cancelled resolution. Cold reconciliation closes any orphan question in the same SQLite transaction as run settlement. No live responder is restored. No migration: the existing event journal and key table retain the decision. Only the test-owned temporary roots are retired on shutdown. No daemon, device, network configuration or service rollback.
 
-The next client check should use the same test injection, render only known actions, and disable decisions on replay gaps, disconnect, expiry, changed run or settlement. Keep installation, notifications and support for any real operation separate.
+## Phase 2L — Kotlin replay and explicit answers
+
+The [headless Kotlin client](../android/app/src/main/java/dev/relay/app/InputSession.kt) uses the existing [RelayApi](../android/app/src/main/java/dev/relay/app/RelayApi.kt) and timeline. No Compose controls are enabled. The test catalog entry is excluded from the app's available projects. Only an authenticated v1 mock with replay and `input_fixture` as its sole fixture can arm a question.
+
+With [Android build prerequisites](../android/README.md#build) and the server dependencies above, from the repository root:
+
+```bash
+# JVM state and HTTP checks only; no Pi, server or listener
+(cd android && ./gradlew --offline :app:testDebugUnitTest --tests dev.relay.app.InputSessionTest --rerun)
+# Kotlin / OkHttp → Fastify injection → real Pi 1.9.0 → scripted provider
+(cd android && RELAY_PUBLICATION_E2E_NODE="$(command -v node)" RELAY_INPUT_E2E_PI="$(command -v pi)" \
+  ./gradlew --offline :app:testDebugUnitTest --tests dev.relay.app.InputIntegrationTest --rerun)
+```
+
+Check `android/app/build/test-results/testDebugUnitTest/TEST-dev.relay.app.InputIntegrationTest.xml` for **one executed, zero skipped**. Both absolute paths are required. `RELAY_PUBLICATION_E2E_NODE` selects the [shared pipe transport](../server/test/publication-bridge.ts); the input test passes only the **input** Pi opt-in to its child. No publication fixture or Git action. No Relay socket or live credentials. Only the scripted provider listens on ephemeral loopback. The integration drops the recorded denial response before OkHttp sees it. Kotlin recovers `deny` by reading the journal and cancels the pending third turn. The [script](../server/test/input-script.ts) independently verifies the two tool results. Check the older [2G](publication-demo.md) and [2H](coding-publication.md) pipe tests separately or run all three by setting both Pi opt-ins in Gradle's environment.
+
+- One `InputSession` per client and agent, single caller thread. `refresh()` checks health and scope, then reads contiguous events through the snapshot **and any higher page watermark**, at most 32 pages per refresh. No partial refresh can arm a response. Reject gaps, regressing watermarks, malformed dialogs and mismatched snapshots. Keep no disk cache. A new client starts at sequence zero.
+- The current run must be running, and its last event must be a valid `preview_station` request immediately following `station_preview`. Validate the deadline against the event time and check the client clock again at submission. The host remains authoritative. `disconnect()` invalidates both the displayed question and any in-flight refresh. A new read gives a new display identity even for the same UUID.
+- `answer()` accepts only that exact display instance and an explicit `approve` or `deny`. The authenticated POST is one-shot. No reconnect, error or timeout triggers a write. An ambiguous I/O failure permits only an explicit identical retry with the original key while the same request is still pending after refresh. A rejection, malformed response or recorded `204` does not reopen it. Only replay reports the resolution; `run.settled` reports the run outcome.
+- This proves REST replay and client logic, not WebSocket lifecycle integration on Android, device UI, clocks in sync or real permissions. The pipe test retires its temporary server root. No installation, server migration, state conversion or rollback required.

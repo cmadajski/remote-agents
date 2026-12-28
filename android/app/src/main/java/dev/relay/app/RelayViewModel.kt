@@ -26,6 +26,7 @@ data class Dashboard(
 ) {
     val availableProjects = projects.filter {
         when (it.id) {
+            INPUT_PROJECT -> false // Pipe test only; no launch or approval UI.
             REVIEW_PROJECT -> health?.reviewFixture == true
             in publicationProjects -> health?.allowsPublication(it.id) == true
             else -> true
