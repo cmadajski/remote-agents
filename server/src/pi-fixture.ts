@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 
 export const fixtureModel = 'relay-fixture/stations';
-interface Completion {
+export interface Completion {
   model: string;
   messages: { role: string; content: unknown }[];
   tools: { function: { name: string } }[];
@@ -51,7 +51,16 @@ async function reply(data: Completion, res: ServerResponse) {
   res.end('data: [DONE]\n\n');
 }
 
-export async function startFixture(root: string, observe?: (request: Completion) => void) {
+export function startFixture(root: string, observe?: (request: Completion) => void) {
+  return scriptedProvider(root, (request, response) => {
+    observe?.(request);
+    return reply(request, response);
+  });
+}
+
+// Shared loopback transport for explicit, fixed synthetic scripts only. The
+// daemon always uses the scratch script above, never a client-selected one.
+export async function scriptedProvider(root: string, respond: (request: Completion, response: ServerResponse) => Promise<void>) {
   const apiKey = randomBytes(32).toString('hex');
   const provider = createServer({ requestTimeout: 10000 }, async (req, res) => {
     if (req.method !== 'POST' || req.url !== '/v1/chat/completions' || req.headers.authorization !== `Bearer ${apiKey}`) {
@@ -67,8 +76,7 @@ export async function startFixture(root: string, observe?: (request: Completion)
         chunks.push(chunk);
       }
       const data: Completion = JSON.parse(Buffer.concat(chunks).toString());
-      observe?.(data);
-      await reply(data, res);
+      await respond(data, res);
     } catch {
       if (!res.headersSent) res.writeHead(400).end();
       else res.destroy();

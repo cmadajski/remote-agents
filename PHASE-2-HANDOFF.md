@@ -1,10 +1,10 @@
 # Relay — Phase 2 handoff
 
-**Updated 2026-12-27 · Start here in a fresh session.** Phase 1 works on a disposable fixture. The [Phase 2A rootless Podman probe](docs/sandbox-probe.md) passed all six real checks under the Fedora developer account, **not** the service. [Phase 2B registration and independent Git workspaces](docs/project-workspaces.md) passed on synthetic SHA-1 and SHA-256 repositories. [Phase 2C recovery](docs/recovery.md) restored edited and new files after deletion of disposable trees. Next: **2D scoped coding tools on synthetic files only**. No real projects or new Android profiles.
+**Updated 2026-12-27 · Start here in a fresh session.** Phase 1 works on a disposable fixture. The [Phase 2A rootless Podman probe](docs/sandbox-probe.md) passed all six real checks under the Fedora developer account, **not** the service. [Phase 2B registration and independent Git workspaces](docs/project-workspaces.md) passed on synthetic SHA-1 and SHA-256 repositories. [Phase 2C recovery](docs/recovery.md) restored edited and new files after deletion of disposable trees. [Phase 2D scoped coding tools](docs/coding-tools.md) passed offline with real Pi, a scripted model and a Podman double. Next: **2D real rootless integration only after explicit operator approval**. No real projects or new Android profiles.
 
 ## Suggested first prompt
 
-> Read `PHASE-2-HANDOFF.md`, `docs/recovery.md`, `docs/project-workspaces.md`, `docs/sandbox-probe.md` and the referenced design and safety docs. Start Phase 2D only. Design and test explicitly scoped Pi tool calls on synthetic workspaces, starting offline with a runner double. Require verified checkpoint coverage, quiescence and writer exclusion. No unrestricted Pi built-ins or host execution fallback. Preserve `scratch`. Ask before real Podman use. No owner project checkouts, real credentials, live inference, service changes, container networking or GitHub.
+> Read `PHASE-2-HANDOFF.md`, `docs/coding-tools.md`, `docs/recovery.md`, `docs/project-workspaces.md`, `docs/sandbox-probe.md` and the referenced design and safety docs. Continue Phase 2D only. Repeat the offline checks. Ask before real Podman use; if approved, run the documented synthetic integration with the already pinned local image, scripted loopback provider, isolated Pi and disposable mounts. Prove read-only, edit, read-only test teardown, follow-up and cleanup. Never run the payload on the host. Preserve `scratch`. No owner project checkouts, real credentials, live inference, service changes, pulls, container networking or GitHub.
 
 ## Context and decisions
 
@@ -24,6 +24,7 @@
 | Phase 2A probe | Separate operator test only. Read-only, write, reopen, cancellation, timeout and simulated orphan cleanup passed with the pinned local `python:3.13-slim` image, no container networking, SELinux enforcing. No aggregate workspace quota or service deployment. |
 | Phase 2B library | Synthetic host-only bundle import into a private bare repo, one `relay/<UUID>` branch and independent working files per agent. Exclusive writer marker survives process loss. Not integrated with the sandbox or daemon. |
 | Phase 2C library | Verified baseline, periodic and final snapshots for the 2B registry. Offline reconciliation and restore into fresh comparison directories. Synthetic tests only, not a persistent service, live runner or backup. |
+| Phase 2D offline | Scoped Pi extension over inherited fd 3, host-approved read-only and project-write bindings, checkpointed edits and terminal read-only test stage. The runner and Python worker are **not** verified together in real containers yet. |
 
 **Temporary runtime, not an installation:** at handoff the last `relay-pi-smoke.service` Qwen test started 2026-12-27 14:49:12 EST and was due to expire at 16:19:12 EST. It uses a dynamic `relay` user. Stopping or expiry deletes `/run/relay-pi-smoke`, including all test workspaces and sessions. Never put real work there. `server/.relay/mock/` is separate private development state; don't read, rotate or commit credentials. `.relay/releases/` holds ignored stages, not live data.
 
@@ -50,9 +51,14 @@ Read the [recovery runbook](docs/recovery.md). New v2 workspace records require 
 
 Tested on synthetic SHA-1 and SHA-256 trees, including deletion of `files/`, child exit during publication, simulated low space and partial ENOSPC. No real disk exhaustion, power-loss test, runner integration or durable service volume. The 32-point limit, name/ignore exclusions and 16 MiB headroom are fixture choices only. Agree coverage, retention, quota, disk-pressure response and independent encrypted backup/restore before valuable data.
 
+## Phase 2D — offline proof complete, real container check pending
+
+Use the [coding tools runbook](docs/coding-tools.md). The real CLI and isolated scripted provider verified the tool allowlists, private channel, scoped call results, session reuse and file continuity over the double. The new container payload was syntax-checked only. A fresh v3 workspace binds project, agent, base, branch, approved profile and pinned image. Hold the 2C lease across the turn. Check captured bytes before acknowledging edits. Only one active container per run; remove the editor and revalidate before mounting read-only for the terminal test. Confirm complete cleanup before final capture. Retain `writer/container.json` and the fixture if cleanup is uncertain. Never replay commands automatically.
+
+No approval yet for a new Podman run. No real tests executed inside the new container path, live models, service changes, daemon registration or phone changes. Even a successful developer-account integration will not validate the service identity, aggregate quotas or deployment. Never enable Pi's unrestricted built-ins or expose unverified profiles.
+
 ## Then, in order
 
-- **2D — Coding tools.** Route explicitly scoped Pi tools through the tested runner. Recreate a container on follow-up, reuse the session and workspace. Never enable Pi's unrestricted built-ins. Expose only verified profiles.
 - **2E — Android review.** Project/environment/profile selection, bounded diffs, tests and checkpoint status, editable commit message, explicit decisions and stale-review rejection. Preserve auth, idempotency and reconnect behavior.
 - **2F — Commit and push.** Trusted host-side Git only. The smoke and example units restrict IP access to loopback. Design a separate, scoped publishing path rather than opening egress for Pi or containers. Test with a local bare remote before any authorized GitHub trial. Verify retry after a failed push keeps the exact reviewed commit. No force pushes, default-branch pushes, silent deletion or automatic merges.
 
@@ -61,7 +67,8 @@ Keep later work (History, Host metrics, notifications, input/approval UX, QR pai
 ## Code map and regression checks
 
 - 2B/2C only: `server/src/{projects,git-base,project-files,recovery}.ts` and `server/test/{project-fixture,projects.test,recovery.test}.ts`. Eight registration/workspace and thirteen recovery tests. Run `(cd server && node --test test/projects.test.ts test/recovery.test.ts)`.
-- 2A only: `server/src/sandbox.ts`, `server/sandbox-worker.py`, `server/test/{sandbox.test,sandbox-local}.ts`. Seven offline probe tests. Use the [probe runbook](docs/sandbox-probe.md) for integration prerequisites and cleanup.
+- 2A/2D: `server/src/sandbox.ts` (shared flags and checks), `server/sandbox-worker.py`, `server/test/{sandbox.test,sandbox-local,local-podman}.ts`. Seven offline probe tests. Use the [probe runbook](docs/sandbox-probe.md) for integration prerequisites and cleanup.
+- 2D: `server/src/coding*.ts`, `server/coding-tool.mjs`, `server/coding-worker.py`, `server/test/coding*.ts`. Run `(cd server && node --test test/coding*.test.ts)` and `(cd server && RELAY_TEST_PI="$(command -v pi)" npm run test:coding)` for offline checks, **without** the real Podman option.
 - Server: `server/src/{config,api,supervisor,workspace,rpc}.ts`, `server/fixture-tool.mjs`, `server/src/{store.ts,001.sql}`. Current follow-up route hard-codes `scratch`; persist the authorized profile and workspace per agent before expanding it. Add versioned migrations, not just edits to the initial schema. Preserve the event allowlist and `agent_settled` semantics.
 - Android: `android/app/src/main/java/dev/relay/app/` — `Protocol.kt`, `RelayViewModel.kt` and `Forms.kt` assume scratch. `RelayApi.kt` handles transport; `Timeline.kt` handles replay. Update `shared/protocol/` and contract tests alongside any API change.
 - Deployment: `deploy/stage.sh`, `deploy/pi-smoke.sh`, `deploy/ollama.mts`, `deploy/pixel_serve.py`, `deploy/relay.service.example`. The example persistent service was **not** installed.

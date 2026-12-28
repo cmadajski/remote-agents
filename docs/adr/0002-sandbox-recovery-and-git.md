@@ -25,6 +25,8 @@ Pixel → authenticated Relay API → supervisor → Pi RPC → host Ollama / ap
 - **Container:** one disposable rootless Podman container per active agent run. A follow-up starts a fresh container with the same workspace and Pi session. Phone disconnects do not stop work. On settlement or cancellation, stop execution, capture the result and remove only the verified run's container. Reconcile orphaned containers after a crash; never replay commands automatically.
 - **Durable state:** the service retains the workspace, branch, recovery points, Pi session, Relay history, review decisions and bounded test results outside the container. Keep writable temp/cache private to each run. **Neither the container layer nor the 90-minute smoke unit's `/run` directory is durable storage.**
 
+**2D proof refinement:** keep at most one active container per run. In the [synthetic coding proof](../coding-tools.md), a terminal test request removes the editing container, revalidates the files and starts a separate read-only test container. This prevents project code from bypassing edit and recovery limits on the writable bind. The proof is offline until separately authorized for real Podman testing.
+
 Pi and inference stay on the host. Keep Pi's built-in host tools and automatic extensions disabled. An explicit tool adapter must route model-controlled reads, edits and test commands **inside** the matching container. No host-shell fallback, arbitrary command API, model-controlled Podman arguments or access to trusted Git operations. Ollama needs no GPU passthrough to the coding container.
 
 | Profile | Workspace | Commands | Network |

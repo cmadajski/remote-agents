@@ -16,7 +16,10 @@ export function git(cwd: string, ...args: string[]) {
 }
 
 export function setup(t: TestContext, format = 'sha256') {
-  const root = temporary(t);
+  return syntheticProject(temporary(t), format);
+}
+
+export function syntheticProject(root: string, format = 'sha256') {
   const source = join(root, 'desktop');
   const state = join(root, 'service');
   mkdirSync(state, { mode: 0o700 });

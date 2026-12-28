@@ -47,6 +47,8 @@ agents/<UUID>/record.json                    v2 binding, published after baselin
 - Enforce the [2B limits](project-workspaces.md) **before filtering**. Links, special files, unsafe paths, invalid UTF-8, foreign ownership, set-ID modes or oversize entries fail the capture rather than pretending coverage. The host must control the tree exclusively. No guarantee against a concurrently mutating tree or hostile mounts.
 - Retain every point. At most 32 per workspace including baseline, 8 MiB payload and 3 MiB header per point. Preflight available space for one maximum point plus 16 MiB headroom before a batch, capture publication or restore. Refuse more work on exhaustion; never evict an older point to proceed. This is not reserved space or an aggregate quota. Copies, temporary data, restores, Git objects and other workspaces also cost space.
 
+[Phase 2D](coding-tools.md) reuses this exclusive lease and checkpoint format with a v3 workspace binding, verified snapshots after dynamic writes and a final record of whether Pi history is required. An interrupted Pi outcome blocks reuse even after clean container removal. If cleanup is uncertain, do not capture an active tree: preserve `writer/container.json` and follow the 2D inspection procedure first.
+
 ## Offline reconciliation and non-destructive restore
 
 Use the library as in the test, with host-approved IDs only. **First establish that all previous writers are stopped**; a marker alone cannot distinguish live from dead. Never clear it because of age.

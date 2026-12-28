@@ -2,16 +2,18 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { join } from 'node:path';
+import type { Profile } from './coding.ts';
+import type { Terminal } from './domain.ts';
 import { checkPath, ignoredPaths, limits } from './git-base.ts';
 import {
   byPath, directory, inspectTree, readPrivate, readTreeFile, syncDirectory, type TreeFile, writeTree,
 } from './project-files.ts';
 
-type Workspace = { version: number; projectId: string; agentId: string; baseCommit: string; branch: string };
+type Workspace = { version: number; projectId: string; agentId: string; baseCommit: string; branch: string; profile?: Profile; image?: string };
 type Target = { dir: string; repo: string; record: Workspace };
 type Exclusion = { path: string; reason: 'secret-name' | 'generated' | 'ignored' };
 type Coverage = { files: ReturnType<typeof describe>; excluded: Exclusion[]; deleted: string[] };
-type Event = { kind: 'baseline' | 'periodic' } | { kind: 'final'; outcome: 'succeeded' | 'failed' | 'cancelled' };
+type Event = { kind: 'baseline' | 'periodic' } | { kind: 'final'; outcome: Terminal; requireHistory?: boolean };
 type Manifest = Coverage & Event & { version: 1; workspace: Workspace; sequence: number; timestamp: string };
 type Point = Manifest & { id: string };
 type RecoveryState = 'ready' | 'full' | 'interrupted' | 'incomplete' | 'damaged' | 'missing' | 'changed' | 'unsafe' | 'git-unavailable';
@@ -36,6 +38,10 @@ function secretName(path: string) {
   return path.split('/').some(name => /^(?:\.env(?:\..*)?|\.netrc|\.npmrc|\.ssh|\.aws|id_(?:rsa|ed25519)|credentials(?:\..*)?|.*\.(?:pem|key|p12|pfx))$/is.test(name));
 }
 
+function generated(path: string) {
+  return /(^|\/)(node_modules|build|dist|\.cache|\.venv|__pycache__|\.gradle)(\/|$)|\.pyc$/i.test(path);
+}
+
 function capture({ dir, repo }: Target, tracked: Set<string>) {
   const root = join(dir, 'files');
   const entries = inspectTree(root);
@@ -48,7 +54,7 @@ function capture({ dir, repo }: Target, tracked: Set<string>) {
     if (secretName(path)) {
       if (tracked.has(path)) throw new Error('Cannot protect a secret-named base file.');
       excluded.push({ path, reason: 'secret-name' });
-    } else if (!tracked.has(path) && /(^|\/)(node_modules|build|dist|\.cache|\.venv|__pycache__|\.gradle)(\/|$)|\.pyc$/i.test(path)) {
+    } else if (!tracked.has(path) && generated(path)) {
       excluded.push({ path, reason: 'generated' });
     } else if (ignored.has(path)) {
       excluded.push({ path, reason: 'ignored' });
@@ -74,7 +80,8 @@ function readPoint(target: Target, id: string, pending = false) {
       typeof header.timestamp !== 'string' || !Number.isFinite(Date.parse(header.timestamp)) ||
       header.sequence !== Number(match[1]) || header.sequence < 1 || header.sequence > maxPoints ||
       (header.sequence === 1) !== (header.kind === 'baseline') || !['baseline', 'periodic', 'final'].includes(header.kind) ||
-      (header.kind === 'final' && !['succeeded', 'failed', 'cancelled'].includes(header.outcome)) ||
+      (header.kind === 'final' && (!['succeeded', 'failed', 'cancelled', 'interrupted'].includes(header.outcome) ||
+        (header.requireHistory !== undefined && typeof header.requireHistory !== 'boolean'))) ||
       !Array.isArray(header.files) || !Array.isArray(header.excluded) || !Array.isArray(header.deleted) ||
       header.files.length + header.excluded.length > limits.files || header.deleted.length > limits.files) {
     throw new Error('Invalid checkpoint manifest or workspace binding.');
@@ -163,6 +170,7 @@ function checkCurrent(target: Target, log: ReturnType<typeof history>) {
   const last = log.lastGood;
   if (log.damaged || !last) return 'damaged';
   if (log.pending || last.kind === 'periodic') return 'incomplete';
+  if (last.kind === 'final' && last.outcome === 'interrupted') return 'interrupted';
   if (!exists(join(target.dir, 'files'))) return 'missing';
   const { files, excluded, deleted } = last;
   const { coverage } = capture(target, trackedFiles(log.points));
@@ -186,11 +194,20 @@ export function reconcile(target: Target & { verifyGit(): void }): ReturnType<ty
   } catch { return { ...log, state: 'unsafe' }; }
 }
 
-// One trusted, fully awaited batch at a time. Every next batch (including
-// destructive work) starts behind a verified point, never a racing timer copy.
-export async function runBatches<T>(target: Target, requested: readonly ((files: string) => Promise<T>)[], signal?: AbortSignal) {
-  const batches = [...requested]; // capacity and finality must not change across awaits
-  if (!batches.length) throw new Error('Expected at least one batch.');
+export interface Lease {
+  files: string;
+  lock: string;
+  followUp: boolean;
+  prepareWrite(path: string, content: string): void;
+  prepareTest(): void;
+  periodic(edit?: { path: string; content: string }): void;
+  finish(outcome: Terminal, requireHistory?: boolean): void;
+}
+
+// Both fixed fixture batches and dynamic Pi calls hold one durable writer
+// marker until the caller proves quiescence and completes a final capture.
+export async function withLease<T>(target: Target, minimum: number, use: (lease: Lease) => Promise<T>) {
+  const { profile } = target.record;
   const lock = join(target.dir, 'writer');
   try { fs.mkdirSync(lock, { mode: 0o700 }); }
   catch (error) {
@@ -203,29 +220,63 @@ export async function runBatches<T>(target: Target, requested: readonly ((files:
     const log = history(target);
     const state = checkCurrent(target, log);
     if (state !== 'ready') throw new Error(`Recovery required: ${state}.`);
-    if (log.points.length + batches.length > maxPoints) {
+    if (log.points.length + minimum > maxPoints) {
       release = true; // rejected plan, no gap; a smaller plan might fit
       throw new Error('Insufficient checkpoint capacity.');
     }
     const tracked = trackedFiles(log.points);
-    const results: T[] = [];
-    for (const [i, batch] of batches.entries()) {
-      const sequence = log.points.length + i + 1;
-      requireSpace(target.dir);
-      try {
-        signal?.throwIfAborted();
-        results.push(await batch(join(target.dir, 'files')));
-        signal?.throwIfAborted();
-      } catch (error) {
-        save(target, sequence, { kind: 'final', outcome: signal?.aborted ? 'cancelled' : 'failed' }, capture(target, tracked));
-        release = true;
-        throw error;
+    const files = join(target.dir, 'files');
+    let sequence = log.points.length;
+    let coverage: Coverage = log.lastGood!;
+    if (profile && coverage.excluded.length) throw new Error('Incomplete coding workspace coverage.');
+    requireSpace(target.dir);
+    let testing = false;
+    function unchanged(current: Coverage) {
+      if (current.excluded.length || JSON.stringify(coverage.files) !== JSON.stringify(current.files)) {
+        throw new Error('Read-only workspace changed.');
       }
-      const event: Event = i + 1 === batches.length ? { kind: 'final', outcome: 'succeeded' } : { kind: 'periodic' };
-      save(target, sequence, event, capture(target, tracked));
     }
-    release = true;
-    return results;
+    function checkpoint(event: Event, edit?: { path: string; content: string }) {
+      if (release || sequence >= maxPoints) throw new Error('No checkpoint slot.');
+      const snapshot = capture(target, tracked);
+      if (profile && snapshot.coverage.excluded.length) throw new Error('Incomplete coding workspace coverage.');
+      if (profile === 'read-only' || testing) unchanged(snapshot.coverage);
+      if (edit) {
+        // A successful exec alone is not proof the requested bytes landed, or
+        // that no other file changed. Verify the actual copy before publication.
+        const previous = coverage.files.find(f => f.path === edit.path);
+        const data = Buffer.from(edit.content);
+        const expected = coverage.files.filter(f => f.path !== edit.path);
+        expected.push({ path: edit.path, mode: previous?.mode ?? 0o600, size: data.length, sha256: sha256(data) });
+        if (JSON.stringify(expected.sort(byPath)) !== JSON.stringify(snapshot.coverage.files)) {
+          throw new Error('Unexpected edit result.');
+        }
+      }
+      save(target, ++sequence, event, snapshot);
+      coverage = snapshot.coverage;
+    }
+    return await use({
+      files, lock, followUp: log.points.some(p => p.kind === 'final' && p.requireHistory === true),
+      prepareWrite(path, content) {
+        // Reserve one point for the edit and one for settlement. Do not accept
+        // a tool write that would be silently excluded or exceed capture limits.
+        const previous = coverage.files.find(f => f.path === path);
+        const total = coverage.files.reduce((sum, f) => sum + f.size, 0);
+        if (sequence + 2 > maxPoints || (!previous && coverage.files.length >= limits.files) ||
+            total - (previous?.size ?? 0) + Buffer.byteLength(content) > limits.total || secretName(path) ||
+            (!tracked.has(path) && (generated(path) || ignoredPaths(target.repo, files, [path]).has(path)))) {
+          throw new Error('Write outside checkpoint coverage.');
+        }
+        requireSpace(target.dir);
+      },
+      prepareTest() {
+        requireSpace(target.dir);
+        unchanged(capture(target, tracked).coverage);
+        testing = true;
+      },
+      periodic(edit) { checkpoint({ kind: 'periodic' }, edit); requireSpace(target.dir); },
+      finish(outcome, requireHistory) { checkpoint({ kind: 'final', outcome, requireHistory }); release = true; },
+    });
   } finally {
     if (release) {
       fs.rmdirSync(lock);
@@ -235,6 +286,27 @@ export async function runBatches<T>(target: Target, requested: readonly ((files:
       try { fs.mkdirSync(join(lock, 'incomplete'), { mode: 0o700 }); } catch { /* fail closed */ }
     }
   }
+}
+
+export async function runBatches<T>(target: Target, requested: readonly ((files: string) => Promise<T>)[], signal?: AbortSignal) {
+  const batches = [...requested]; // capacity and finality must not change across awaits
+  if (!batches.length) throw new Error('Expected at least one batch.');
+  return withLease(target, batches.length, async lease => {
+    const results: T[] = [];
+    for (const [i, batch] of batches.entries()) {
+      try {
+        signal?.throwIfAborted();
+        results.push(await batch(lease.files));
+        signal?.throwIfAborted();
+      } catch (error) {
+        lease.finish(signal?.aborted ? 'cancelled' : 'failed');
+        throw error;
+      }
+      if (i + 1 < batches.length) lease.periodic();
+    }
+    lease.finish('succeeded');
+    return results;
+  });
 }
 
 // Restore never opens the working tree, takes a writer lease or clears one.

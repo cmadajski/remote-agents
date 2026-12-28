@@ -8,6 +8,8 @@ For [Phase 2B](project-workspaces.md), run `(cd server && node --test test/proje
 
 For [Phase 2C](recovery.md), run `(cd server && node --test test/recovery.test.ts)` for synthetic checkpoints, interruption, disk pressure and restore after tree deletion. The proof is local to the test registry. Do not apply it to the daemon's state.
 
+For [Phase 2D](coding-tools.md), use `(cd server && RELAY_TEST_PI="$(command -v pi)" npm run test:coding)` for real Pi with a scripted local provider and a Podman double. The separate real-container option requires fresh operator approval. Never launch `coding-worker.py` on the host.
+
 ## Local exercise
 
 With the mock running, use a second private Bash terminal with `curl`, `uuidgen` and `jq`. Keep shell tracing off. Read the Relay token interactively; do not put it on a command line or in a URL.

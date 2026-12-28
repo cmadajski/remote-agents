@@ -1,4 +1,5 @@
-// Phase 2A only. No daemon imports this proof. No caller-supplied paths, tools or commands.
+// Synthetic sandbox proofs only. Shared 2A/2D host checks and isolation flags.
+// No daemon imports these proofs. Never forward model input into Podman argv.
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import {
@@ -9,12 +10,12 @@ import { createServer } from 'node:net';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
 
-export type Podman = (args: string[], env: NodeJS.ProcessEnv) => Promise<string>;
+export type Podman = (args: string[], env: NodeJS.ProcessEnv, input?: string, signal?: AbortSignal) => Promise<string>;
 // docker.io/library/python:3.13-slim, linux/amd64. See docs/sandbox-probe.md for the manifest.
 export const probeImageId = '1aa6f25f1b9e3956c73e545a3d8077d93cde4396a8455a7fb29e46842bd3ca13';
 const fullId = /^[0-9a-f]{64}$/;
 const worker = readFileSync(new URL('../sandbox-worker.py', import.meta.url), 'utf8');
-const python = '/usr/local/bin/python3';
+export const python = '/usr/local/bin/python3';
 const deadlineSeconds = 2;
 const steps = ['read', 'write', 'reopen', 'cancel', 'timeout', 'orphan'] as const;
 type Step = typeof steps[number];
@@ -47,7 +48,7 @@ function verify(root: string, written: boolean) {
 }
 
 function prepare(root: string) {
-  for (const dir of ['work', 'source/.git', 'sibling', 'hooks', '.config/containers']) {
+  for (const dir of ['work', 'source/.git', 'sibling']) {
     mkdirSync(join(root, dir), { recursive: true, mode: 0o700 });
   }
   function put(name: string, text: string) {
@@ -58,35 +59,62 @@ function prepare(root: string) {
   put('sibling/private', 'other');
   put('secret', 'dummy');
   copyFileSync(join(root, 'source/number'), join(root, 'work/number'));
+}
 
+export async function checkedPodman(root: string, invoke: Podman) {
+  directory(root);
+  mkdirSync(join(root, 'hooks'), { mode: 0o700 });
+  mkdirSync(join(root, '.config/containers'), { recursive: true, mode: 0o700 });
+  function put(name: string, text: string) {
+    writeFileSync(join(root, name), text, { flag: 'wx', mode: 0o600 });
+  }
   // Fedora's vendor mounts.conf otherwise supplies /run/secrets. Override it only
   // for this rootless invocation; retain the operator's existing local image store.
   put('.config/containers/mounts.conf', '');
   put('.config/containers/containers.conf', '[containers]\nlabel = true\n');
   put('auth.json', '{"auths":{}}');
   const runtime = `/run/user/${process.getuid!()}`;
-  return {
+  const env = {
     PATH: '/usr/bin', HOME: root, XDG_CONFIG_HOME: join(root, '.config'),
     XDG_DATA_HOME: join(userInfo().homedir, '.local/share'), XDG_RUNTIME_DIR: runtime,
     DBUS_SESSION_BUS_ADDRESS: `unix:path=${runtime}/bus`, REGISTRY_AUTH_FILE: join(root, 'auth.json'),
     CONTAINERS_CONF: join(root, '.config/containers/containers.conf'),
   };
+  const call = (args: string[], input?: string, signal?: AbortSignal) =>
+    invoke(['--remote=false', `--hooks-dir=${root}/hooks`, ...args], env, input, signal);
+  const info = await call(['info', '--format=json']);
+  let host;
+  try { host = JSON.parse(info).host; } catch { throw new Error('Invalid Podman host information.'); }
+  check(host?.security?.rootless === true && host.security.selinuxEnabled === true &&
+    host.security.seccompEnabled === true && host.serviceIsRemote === false && host.cgroupVersion === 'v2' &&
+    host.cgroupManager === 'systemd' && Array.isArray(host.cgroupControllers) &&
+    ['cpu', 'memory', 'pids'].every(c => host.cgroupControllers.includes(c)),
+    'Need local rootless Podman, SELinux, seccomp and delegated cgroup v2 controllers.');
+  check(await call(['image', 'inspect', '--format={{.ID}}', probeImageId]) === probeImageId, 'Image ID mismatch.');
+  return call;
 }
 
-function createArgs(root: string, image: string, step: Step, nonce: string) {
-  const mode = step === 'write' ? 'rw' : 'ro';
+export function isolation(files: string, mode: 'ro' | 'rw', timeout: number) {
+  check(/^\/[A-Za-z0-9_./-]+$/.test(files), 'Invalid bind source.');
   return [
-    'create', '--pull=never', `--name=relay-2a-${nonce}`, `--label=dev.relay.probe=${nonce}`,
+    '--pull=never',
     '--userns=keep-id:uid=1000,gid=1000', '--user=1000:1000', '--passwd=false',
     '--network=none', '--no-hosts', '--pid=private', '--ipc=private', '--uts=private', '--cgroupns=private',
     '--cap-drop=ALL', '--security-opt=no-new-privileges', '--security-opt=seccomp=/usr/share/containers/seccomp.json',
     '--systemd=false', '--sdnotify=ignore', '--http-proxy=false', '--unsetenv-all', '--no-healthcheck',
     '--log-driver=none', '--image-volume=ignore', '--read-only', '--read-only-tmpfs=false',
     '--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777,notmpcopyup',
-    `--volume=${root}/work:/work:${mode},Z,bind,rprivate,noexec,nosuid,nodev`, '--workdir=/work',
+    `--volume=${files}:/work:${mode},Z,bind,rprivate,noexec,nosuid,nodev`, '--workdir=/work',
     '--cpus=0.5', '--memory=128m', '--memory-swap=160m', '--pids-limit=32', '--ulimit=core=0:0',
-    '--ulimit=fsize=1048576:1048576', `--timeout=${step === 'timeout' ? deadlineSeconds : 15}`, '--restart=no',
-    `--entrypoint=${python}`, image, '-I', '-B', '-S', '-c', worker, step, root,
+    '--ulimit=fsize=1048576:1048576', `--timeout=${timeout}`, '--restart=no', `--entrypoint=${python}`,
+  ];
+}
+
+function createArgs(root: string, image: string, step: Step, nonce: string) {
+  return [
+    'create', `--name=relay-2a-${nonce}`, `--label=dev.relay.probe=${nonce}`,
+    ...isolation(join(root, 'work'), step === 'write' ? 'rw' : 'ro', step === 'timeout' ? deadlineSeconds : 15),
+    image, '-I', '-B', '-S', '-c', worker, step, root,
     readlinkSync('/proc/self/ns/net'),
   ];
 }
@@ -125,17 +153,9 @@ export async function sandboxProof(image: string, invoke: Podman, report: (messa
   let safeToDelete = true;
   try {
     directory(root);
-    const env = prepare(root);
-    const call = (...args: string[]) => invoke(['--remote=false', `--hooks-dir=${root}/hooks`, ...args], env);
-    const info = await call('info', '--format=json');
-    let host;
-    try { host = JSON.parse(info).host; } catch { throw new Error('Invalid Podman host information.'); }
-    check(host?.security?.rootless === true && host.security.selinuxEnabled === true &&
-      host.security.seccompEnabled === true && host.serviceIsRemote === false && host.cgroupVersion === 'v2' &&
-      host.cgroupManager === 'systemd' && Array.isArray(host.cgroupControllers) &&
-      ['cpu', 'memory', 'pids'].every(c => host.cgroupControllers.includes(c)),
-      'Need local rootless Podman, SELinux, seccomp and delegated cgroup v2 controllers.');
-    check(await call('image', 'inspect', '--format={{.ID}}', image) === image, 'Image ID mismatch.');
+    prepare(root);
+    const checked = await checkedPodman(root, invoke);
+    const call = (...args: string[]) => checked(args);
     socket.listen(join(root, 'host.sock'));
     await once(socket, 'listening');
 

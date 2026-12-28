@@ -1,11 +1,15 @@
-// Phase 2B/2C host library for synthetic exports only. Independent of the scratch
+// Phase 2B–2D host library for synthetic exports only. Independent of the scratch
 // supervisor, SQLite state and RPC. No client-supplied paths or execution profiles.
 import { lstatSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { toolNames, type Profile } from './coding.ts';
+import { runTools, type CodingPi } from './coding-runner.ts';
 import { uuid } from './domain.ts';
 import { type Base, baseFiles, createBranch, importBundle, limits, objectFormat, verifyBranch } from './git-base.ts';
 import { directory, readPrivate, syncDirectory, writeTree } from './project-files.ts';
-import { establishBaseline, reconcile, restore, runBatches } from './recovery.ts';
+import { establishBaseline, reconcile, restore, runBatches, withLease } from './recovery.ts';
+import type { Job } from './rpc.ts';
+import { probeImageId, type Podman } from './sandbox.ts';
 
 export type Approval = Base & { id: string };
 
@@ -94,14 +98,20 @@ export class ProjectRegistry {
     }
     const { repo, base } = this.load(id);
     const dir = join(this.area('agents'), agentId);
-    const record = { version: 2, projectId: id, agentId, baseCommit: base.commit, branch: `relay/${agentId}` };
-    return { repo, dir, record, base };
+    function binding(profile?: Profile) {
+      if (profile !== undefined) toolNames(profile); // reject unknown scopes, never default to writable
+      return { version: profile === undefined ? 2 : 3, projectId: id, agentId, baseCommit: base.commit,
+        branch: `relay/${agentId}`, ...(profile === undefined ? {} : { profile, image: probeImageId }) };
+    }
+    return { repo, dir, binding, base };
   }
 
-  createWorkspace(id: string, agentId: string) {
+  // Only the trusted host can opt a fresh synthetic workspace into coding.
+  createWorkspace(id: string, agentId: string, profile?: Profile) {
     const target = this.target(id, agentId);
+    const record = target.binding(profile);
     verifyBase(target);
-    const { repo, dir, record } = target;
+    const { repo, dir } = target;
     const base = baseFiles(repo, record.baseCommit);
     reserve(dir, 'Workspace already exists or is pending.');
     const files = join(dir, 'files');
@@ -115,7 +125,7 @@ export class ProjectRegistry {
     // Preserve ambiguous ref creation or checkpoint failures. Publish the
     // workspace identity only after verifying a restorable committed baseline.
     createBranch(repo, record.branch, record.baseCommit);
-    establishBaseline(target, base);
+    establishBaseline({ repo, dir, record }, base);
     publish(dir, record);
     syncDirectory(this.area('agents'));
     return record;
@@ -123,16 +133,18 @@ export class ProjectRegistry {
 
   private workspace(id: string, agentId: string) {
     const target = this.target(id, agentId);
-    if (readPrivate(join(directory(target.dir), 'record.json')).toString() !== JSON.stringify(target.record)) {
+    const saved = readPrivate(join(directory(target.dir), 'record.json')).toString();
+    const record = target.binding(JSON.parse(saved).profile);
+    if (saved !== JSON.stringify(record)) {
       throw new Error('Workspace identity mismatch.');
     }
     // Restore is read-only with respect to Git. Loss of refs must not make an
     // otherwise verified comparison copy inaccessible or permit a new writer.
     function verifyGit() {
       verifyBase(target);
-      verifyBranch(target.repo, target.record.branch, target.record.baseCommit);
+      verifyBranch(target.repo, record.branch, record.baseCommit);
     }
-    return { ...target, verifyGit };
+    return { dir: target.dir, repo: target.repo, record, verifyGit };
   }
 
   reconcile(id: string, agentId: string) { return reconcile(this.workspace(id, agentId)); }
@@ -141,8 +153,17 @@ export class ProjectRegistry {
     return restore(this.workspace(id, agentId), checkpointId);
   }
 
+  async runCoding(id: string, job: Job, invoke: Podman, pi: CodingPi) {
+    const target = this.workspace(id, job.id);
+    const { profile } = target.record;
+    if (!profile) throw new Error('No coding profile.');
+    target.verifyGit();
+    return withLease(target, 1, lease => runTools(lease, profile, job, invoke, pi));
+  }
+
   async runBatches<T>(id: string, agentId: string, batches: readonly ((files: string) => Promise<T>)[], signal?: AbortSignal) {
     const target = this.workspace(id, agentId);
+    if (target.record.profile) throw new Error('Coding workspaces require the scoped runner.');
     target.verifyGit();
     return runBatches(target, batches, signal);
   }
