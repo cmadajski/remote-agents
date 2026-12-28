@@ -6,7 +6,8 @@ import { type Config, digest, project, reviewProject } from './config.ts';
 import type { ScriptedCoding } from './publication-demo.ts';
 import type { Confirmation, Proposal } from './publication.ts';
 import { dashboard } from './dashboard.ts';
-import { ApiError, reviewDecisions, uuid, type Launch, type ReviewRequest } from './domain.ts';
+import { ApiError, inputDecisions, reviewDecisions, uuid, type InputAnswer, type Launch, type ReviewRequest } from './domain.ts';
+import type { ScriptedInput } from './input-fixture.ts';
 import { changes, decide, demoEnabled } from './review-demo.ts';
 import { rpcWorker } from './rpc.ts';
 import { Store } from './store.ts';
@@ -30,24 +31,29 @@ function key(req: FastifyRequest) {
   return value.toLowerCase();
 }
 
-export async function createServer(config: Config, mockDelay?: number, coding?: ScriptedCoding) {
+export async function createServer(config: Config, mockDelay?: number, script?: ScriptedCoding | ScriptedInput) {
   const app = Fastify({
     bodyLimit: 64 * 1024, requestTimeout: 15_000, connectionTimeout: 30_000,
     ajv: { customOptions: { coerceTypes: false, removeAdditional: false } },
   });
   const batch = config.backend.adapter === 'mock' && config.backend.publicationFixture === true;
-  const publishing = batch || !!coding;
-  if (publishing && (config.backend.adapter !== 'mock' || (batch && coding) || demoEnabled(config) ||
-      config.models.length !== 1 || config.models[0] !== 'mock/fixture')) {
-    throw new Error('Incompatible publication fixture configuration.');
+  const coding = script && 'registry' in script ? script : undefined;
+  const input = script && 'start' in script ? script : undefined;
+  if ((batch || script) && (config.backend.adapter !== 'mock' || (batch && script) || (coding && input) ||
+      demoEnabled(config) || config.models.length !== 1 || config.models[0] !== 'mock/fixture')) {
+    throw new Error('Incompatible fixture configuration.');
   }
   const store = new Store(config.root);
-  const publication = publishing ? await import('./publication-demo.ts')
+  const dialogs = input ? await import('./input-fixture.ts')
+    .then(module => module.inputFixture(store, input))
+    .catch(error => { store.close(); throw error; }) : undefined;
+  const publication = batch || coding ? await import('./publication-demo.ts')
     .then(module => module.openPublicationDemo(config.root, store, mockDelay, coding))
     .catch(error => { store.close(); throw error; }) : undefined;
   const fixture = config.backend.adapter === 'pi' ? await config.backend.fixture?.(config.root)
     .catch(error => { store.close(); throw error; }) : undefined;
-  const supervisor = new Supervisor(store, config, rpcWorker(config, mockDelay, fixture?.dir), mockDelay, publication);
+  const extra = publication ?? dialogs;
+  const supervisor = new Supervisor(store, config, rpcWorker(config, mockDelay, fixture?.dir), mockDelay, extra);
   const demo = demoEnabled(config);
   await app.register(websocket, { options: { maxPayload: 1024, perMessageDeflate: false } });
   await app.register(rateLimit, { global: false });
@@ -85,10 +91,10 @@ export async function createServer(config: Config, mockDelay?: number, coding?: 
   app.get(base + '/health', async () => ({
     version: 1, adapter: config.backend.adapter,
     capabilities: ['scratch', 'replay', 'follow_up', 'cancel', 'history', 'host_metrics', ...(demo ? ['review_fixture'] : []),
-      ...(publication ? [publication.capability] : [])],
+      ...(extra ? [extra.capability] : [])],
   }));
   app.get(base + '/projects', async () => ({
-    projects: demo ? [project, reviewProject] : publication ? [project, publication.project] : [project],
+    projects: demo ? [project, reviewProject] : extra ? [project, extra.project] : [project],
   }));
   app.get(base + '/models', async () => ({
     models: config.models.map(id => ({ id, name: config.backend.adapter === 'mock' ? 'Mock • test only'
@@ -119,6 +125,17 @@ export async function createServer(config: Config, mockDelay?: number, coding?: 
     }
     return supervisor.cancel(req.params.id);
   });
+
+  if (dialogs) {
+    const identifier = { type: 'string', pattern: uuid.source };
+    app.post<{ Params: Params & { requestId: string }; Body: InputAnswer }>(agentPath + '/inputs/:requestId', {
+      schema: { params: object({ id: identifier, requestId: identifier }), querystring: object({}),
+        body: object({ runId: identifier, decision: { enum: inputDecisions } }) },
+    }, async (req, reply) => {
+      dialogs.answer(req.params.id, req.params.requestId, key(req), req.body);
+      return reply.code(204).send();
+    });
+  }
 
   if (demo) {
     const revision = { type: 'string', pattern: '^[0-9a-f]{64}$' };

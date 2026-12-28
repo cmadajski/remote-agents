@@ -20,6 +20,8 @@ For [Phase 2H](coding-publication.md), follow the opt-in Gradle check with absol
 
 For [Phase 2I](dashboard.md), `GET /history` and `GET /host` are authenticated reads; older hosts omit the capabilities. Even the mock samples real aggregate Linux resources where available. `(cd server && node --test test/dashboard.test.ts)` exercises both, with no listener or service changes.
 
+For [Phase 2K](input-fixture.md), `(cd server && node --test test/input.test.ts)` exercises bounded confirmations with an offline RPC peer. `(cd server && RELAY_TEST_PI="$(command -v pi)" npm run test:input)` checks approval, denial and cancellation on real Pi with a scripted loopback provider. No service option, inference, new database migration or phone UI.
+
 ## Local exercise
 
 With the mock running, use a second private Bash terminal with `curl`, `uuidgen` and `jq`. Keep shell tracing off. Read the Relay token interactively; do not put it on a command line or in a URL.

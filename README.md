@@ -2,6 +2,8 @@
 
 Private, single-user Android client and Fedora supervisor for Pi agents. **Scratch milestone, not for real repositories.** Agents live on the host; closing the phone doesn't cancel them. The daemon defaults to a deterministic mock and only listens on `127.0.0.1:8080`.
 
+**Phase 2K:** a [test-only Pi confirmation](docs/input-fixture.md) asks once before showing a synthetic station name. Authenticated decisions survive reconnect without resending. No live approvals, Android dialog or new daemon option.
+
 **Phase 2J:** the [offline recovery drill](docs/offline-copy.md) verifies a stopped synthetic fixture copy by restoring the registry, commits, checkpoints, receipts and SQLite history after losing the original. Not a production backup tool.
 
 **Phase 2I:** native **Projects**, **History** and **Host** tabs now accompany Agents. Browse the supported catalog, filter terminal runs and inspect sourced [host metrics](docs/dashboard.md). A separate [Phase 2H integration](docs/coding-publication.md) checks five scripted Pi turns through the Kotlin client, blocking commits and pushes when simulated tests fail or are missing. No new live profile.

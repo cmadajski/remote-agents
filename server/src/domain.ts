@@ -36,7 +36,11 @@ export type Activity =
   | { type: 'message.completed'; payload: { role: 'assistant' | 'user'; text: string } }
   | { type: 'tool.started'; payload: { name: string; toolCallId: string } }
   | { type: 'tool.finished'; payload: { name: string; toolCallId: string; status: 'success' | 'error' } };
+export const inputDecisions = ['approve', 'deny'] as const;
+export interface InputAnswer { runId: string; decision: typeof inputDecisions[number] }
 export type Entry = Activity
+  | { type: 'input.requested'; payload: { requestId: string; action: 'preview_station'; expiresAt: string } }
+  | { type: 'input.resolved'; payload: { requestId: string; resolution: InputAnswer['decision'] | 'expired' | 'cancelled' | 'interrupted' } }
   | { type: 'error'; payload: { message: string } }
   | { type: 'state.changed'; payload: { state: State } }
   | { type: 'run.settled'; payload: { state: Terminal } };

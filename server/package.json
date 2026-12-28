@@ -14,6 +14,7 @@
     "check": "tsc --noEmit",
     "test": "node --test test/*.test.ts",
     "test:pi": "node --test test/pi-local.ts",
+    "test:input": "node --test test/input-local.ts",
     "test:sandbox": "node test/sandbox-local.ts",
     "test:coding": "node test/coding-local.ts"
   },

@@ -46,9 +46,11 @@ export function rpcWorker(config: Config, mockDelay = 600, fixtureDir?: string):
   });
 }
 
-// Only the separate synthetic coding worker attaches a private tool channel.
+// Only synthetic workers attach a bridge. Neither scratch nor the coding
+// bridge accepts extension UI; only the injected confirmation test opts in.
 export interface ToolBridge {
   check(name: string, id: string, event: Record<string, unknown>): void;
+  request?(event: Record<string, unknown>): void;
   idle(): boolean;
   close(): Promise<void>;
 }
@@ -144,6 +146,8 @@ export function rpcProcess(
         if (outcome) return;
         if (record.type === 'response') return response(record);
         if (record.type === 'extension_ui_request' || record.type === 'extension_error') {
+          if (record.type === 'extension_ui_request' && bridge?.request && accepted &&
+              settled === undefined && !job.signal.aborted) return bridge.request(record);
           return fail('Unsupported Pi extension interaction.');
         }
         if (!prompted) return;

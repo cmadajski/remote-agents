@@ -64,7 +64,7 @@ paths:
                       properties:
                         id: {type: string}
                         name: {type: string}
-                        executionProfileIds: {type: array, items: {enum: [scratch, demo-read, demo-write, fixture-edit, scripted-edit]}}
+                        executionProfileIds: {type: array, items: {enum: [scratch, demo-read, demo-write, fixture-edit, scripted-edit, fixture-confirm]}}
                         environments:
                           type: array
                           items:
@@ -121,8 +121,8 @@ paths:
               additionalProperties: false
               required: [projectId, executionProfileId, modelId, prompt]
               properties:
-                projectId: {enum: [scratch, review-demo, publication-demo, coding-demo]}
-                executionProfileId: {enum: [scratch, demo-read, demo-write, fixture-edit, scripted-edit]}
+                projectId: {enum: [scratch, review-demo, publication-demo, coding-demo, input-demo]}
+                executionProfileId: {enum: [scratch, demo-read, demo-write, fixture-edit, scripted-edit, fixture-confirm]}
                 environmentId: {enum: [python-demo, assets-demo, local-git, python-double]}
                 modelId: {type: string, minLength: 1, maxLength: 256}
                 prompt: {$ref: '#/components/schemas/Prompt'}
@@ -141,6 +141,12 @@ paths:
                     environmentId: {const: local-git}
                     modelId: {const: mock/fixture}
                   required: [environmentId]
+                - description: Only the test-injected input_fixture; no live profile
+                  properties:
+                    projectId: {const: input-demo}
+                    executionProfileId: {const: fixture-confirm}
+                    modelId: {const: mock/fixture}
+                  not: {required: [environmentId]}
                 - description: Only the test-injected coding_fixture; no live profile
                   properties:
                     projectId: {const: coding-demo}
@@ -183,6 +189,27 @@ paths:
         - {in: header, name: X-Relay-Run-Id, description: Reject stale confirmations with 409, schema: {type: string}}
       responses:
         '200': {$ref: '#/components/responses/Snapshot'}
+        default: {$ref: '#/components/responses/Problem'}
+  /agents/{id}/inputs/{requestId}:
+    parameters:
+      - {$ref: '#/components/parameters/Id'}
+      - {in: path, name: requestId, required: true, schema: {type: string, format: uuid}}
+    post:
+      summary: Answer one pending synthetic station preview (test-injected input_fixture only)
+      parameters: [{$ref: '#/components/parameters/Key'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [runId, decision]
+              properties:
+                runId: {type: string, format: uuid}
+                decision: {enum: [approve, deny]}
+      responses:
+        '204': {description: Decision recorded or exact retry. Not a Pi acknowledgement.}
         default: {$ref: '#/components/responses/Problem'}
   /agents/{id}/changes:
     parameters: [{$ref: '#/components/parameters/Id'}]
@@ -304,7 +331,7 @@ components:
       properties:
         id: {type: string}
         projectId: {type: string}
-        executionProfileId: {enum: [scratch, demo-read, demo-write, fixture-edit, scripted-edit], default: scratch}
+        executionProfileId: {enum: [scratch, demo-read, demo-write, fixture-edit, scripted-edit, fixture-confirm], default: scratch}
         environmentId: {enum: [null, python-demo, assets-demo, local-git, python-double]}
         modelId: {type: string}
         title: {type: string}

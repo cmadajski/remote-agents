@@ -6,6 +6,9 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fixtureModel, startFixture } from './pi-fixture.ts';
 
 export const project = { id: 'scratch', name: 'Relay scratch (disposable)', executionProfileIds: ['scratch'] };
+export const inputProject = {
+  id: 'input-demo', name: 'Station · confirmation test', executionProfileIds: ['fixture-confirm'],
+};
 export const reviewProject = {
   id: 'review-demo', name: 'Greetings · review demo', executionProfileIds: ['demo-read', 'demo-write'],
   environments: [

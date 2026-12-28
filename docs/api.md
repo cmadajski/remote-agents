@@ -27,6 +27,14 @@ See [semantics and measurement sources](dashboard.md) and [response schemas](../
 - `history`: `GET /history?limit=25` lists terminal **runs** in descending launch order. Filter by optional `state` and `projectId`; pass `nextBefore` as `before` without parsing it for the next page. Limit 1–50. Refresh from the top for newly settled work. Titles can contain sensitive prompt text; search locally. Open the current agent by `agentId`, not a historical run ID.
 - `host_metrics`: `GET /host` returns a timestamp, configured adapter/version, active/queued counts, capacity and aggregate CPU, memory and state-filesystem readings. A missing reading is null. No host controls, GPU, per-process data, provider or VPN readiness inference.
 
+## Synthetic Pi confirmation
+
+Only the [test-injected mock](input-fixture.md) advertises `input_fixture`. Launch `input-demo` / `fixture-confirm` / `mock/fixture` without `environmentId`. The prompt is recorded, not interpreted. No normal entry point, `scratch` agent, review fixture or publication fixture accepts these decisions.
+
+- While `running`, one `input.requested` event can appear with `{requestId, action: "preview_station", expiresAt}`. The action means **Show the synthetic station name?** Only use the fresh Relay UUID from a contiguous, current replay for the same agent and run. The UTC deadline is at most 30 seconds away at issuance. Never infer permission from a message, another run or an offline event.
+- `POST /agents/{id}/inputs/{requestId}` requires bearer auth, a fresh UUID `Idempotency-Key`, no query fields and exactly `{"runId":"…","decision":"approve"}` or `{"runId":"…","decision":"deny"}`. `204` means **recorded**, not received by Pi. An identical retry with the same key only reports the existing decision, including after restart or a follow-up. Different intention: `409 key_conflict`. Wrong, elapsed or already answered request on a new key: `409 stale_input`. `503 unconfirmed` or lost response: reconnect and read events; never automatically resubmit.
+- `input.resolved` carries `{requestId, resolution}` where resolution is `approve`, `deny`, `expired`, `cancelled` or `interrupted`. A decision ends the question, not the run. Wait for `run.settled`. Stop targets the run as usual. No new run state, prompt steering, free text, privilege change or publication authority.
+
 ## Synthetic review
 
 [Walkthrough](review-demo.md) · [page, request and receipt schema](../shared/protocol/changes.schema.json). Only the explicit **mock** `review_fixture` capability adds this project and these routes. Agents now include `executionProfileId` and nullable `environmentId`; on older v1 hosts assume `scratch` and null. Keep sending scratch launches **without** `environmentId`. Follow-ups still accept only `prompt` and inherit the stored scope.

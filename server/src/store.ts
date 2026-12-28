@@ -3,8 +3,9 @@ import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { inputProject } from './config.ts';
 import {
-  ApiError, type Agent, type Entry, type Launch, type Outcome, type RelayEvent, type ReviewReceipt, type State, type Terminal,
+  ApiError, type Agent, type Entry, type InputAnswer, type Launch, type Outcome, type RelayEvent, type ReviewReceipt, type State, type Terminal,
 } from './domain.ts';
 
 const snapshot = 'SELECT a.*, r.state FROM agents a JOIN runs r ON a.runId = r.id';
@@ -179,6 +180,14 @@ export class Store {
     this.transaction(id, () => this.append(id, event));
   }
 
+  // The event is the durable decision, not a delivery acknowledgement from Pi.
+  answerInput(id: string, key: string, request: string, requestId: string, decision: InputAnswer['decision']) {
+    this.transaction(id, () => {
+      this.db.prepare('INSERT INTO idempotency_keys VALUES(?,?,?)').run(key, request, id);
+      this.append(id, { type: 'input.resolved', payload: { requestId, resolution: decision } });
+    });
+  }
+
   private transition(id: string, state: State) {
     const changed = this.db.prepare(`UPDATE runs SET state=?, startedAt=COALESCE(startedAt, ?)
       WHERE agentId=? AND endedAt IS NULL`).run(state, state === 'starting' ? now() : null, id);
@@ -192,6 +201,18 @@ export class Store {
 
   settle(id: string, { state, message }: Outcome) {
     this.transaction(id, () => {
+      // One dialog per fixture turn. Also close an orphaned request on cold start,
+      // in the same transaction as settlement. Never reconstruct a live responder.
+      const agent = this.agent(id);
+      if (agent.projectId === inputProject.id) {
+        const last = this.db.prepare(`SELECT type, payload FROM events WHERE agentId=? AND runId=?
+          AND type IN ('input.requested','input.resolved') ORDER BY seq DESC LIMIT 1`).get(id, agent.runId);
+        if (last?.type === 'input.requested') {
+          this.append(id, { type: 'input.resolved', payload: {
+            requestId: JSON.parse(String(last.payload)).requestId, resolution: state === 'cancelled' ? 'cancelled' : 'interrupted',
+          } });
+        }
+      }
       if (message) this.append(id, { type: 'error', payload: { message } });
       this.transition(id, state);
       this.db.prepare('UPDATE runs SET endedAt=?, failure=? WHERE agentId=? AND endedAt IS NULL')

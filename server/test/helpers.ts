@@ -7,6 +7,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { createServer } from '../src/api.ts';
 import { type Config, digest } from '../src/config.ts';
 import type { Agent, Launch, RelayEvent, State } from '../src/domain.ts';
+import type { ScriptedInput } from '../src/input-fixture.ts';
 
 export function temporary(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'relay-test-'));
@@ -19,8 +20,8 @@ export const spec: Launch = { projectId: 'scratch', executionProfileId: 'scratch
 export function mock(root: string): Config {
   return { root, backend: { adapter: 'mock' }, verifier: digest(token), models: [spec.modelId], concurrency: 2 };
 }
-export async function start(t: TestContext, config = mock(temporary(t)), delay = 10) {
-  const app = await createServer(config, delay);
+export async function start(t: TestContext, config = mock(temporary(t)), delay = 10, input?: ScriptedInput) {
+  const app = await createServer(config, delay, input);
   t.after(async () => { await app.close(); });
   const post = (path: string, payload?: object, key: string = randomUUID()) => app.inject({
     method: 'POST', url: '/api/v1/agents' + path, headers: { ...headers, 'idempotency-key': key }, payload,

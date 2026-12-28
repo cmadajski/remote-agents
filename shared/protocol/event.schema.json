@@ -33,11 +33,26 @@
       "type": "object", "required": ["name", "toolCallId", "status"], "additionalProperties": false,
       "properties": { "name": { "type": "string" }, "toolCallId": { "type": "string" }, "status": { "enum": ["success", "error"] } }
     } } },
+    { "properties": { "type": { "const": "input.requested" }, "payload": {
+      "type": "object", "required": ["requestId", "action", "expiresAt"], "additionalProperties": false,
+      "properties": {
+        "requestId": { "$ref": "#/$defs/requestId" }, "action": { "const": "preview_station" },
+        "expiresAt": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$" }
+      }
+    } } },
+    { "properties": { "type": { "const": "input.resolved" }, "payload": {
+      "type": "object", "required": ["requestId", "resolution"], "additionalProperties": false,
+      "properties": {
+        "requestId": { "$ref": "#/$defs/requestId" },
+        "resolution": { "enum": ["approve", "deny", "expired", "cancelled", "interrupted"] }
+      }
+    } } },
     { "properties": { "type": { "const": "error" }, "payload": {
       "type": "object", "required": ["message"], "additionalProperties": false, "properties": { "message": { "type": "string" } }
     } } }
   ],
   "$defs": {
+    "requestId": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
     "state": {
       "type": "object", "required": ["state"], "additionalProperties": false,
       "properties": { "state": { "enum": ["queued", "starting", "running", "cancel_requested", "succeeded", "failed", "cancelled", "interrupted"] } }

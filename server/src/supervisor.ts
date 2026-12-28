@@ -1,9 +1,14 @@
 import { digest, project, type Config } from './config.ts';
 import { ApiError, type Agent, type Launch, type Outcome } from './domain.ts';
 import type { Worker } from './rpc.ts';
-import type { PublicationDemo } from './publication-demo.ts';
 import { demoEnabled, demoScope, simulate } from './review-demo.ts';
 import type { Store } from './store.ts';
+
+interface Fixture {
+  accepts(spec: Launch): boolean;
+  run: Worker;
+  busy?(id: string): boolean;
+}
 
 export class Supervisor {
   private queue = new Map<string, { modelId: string; prompt: string; run: Worker }>();
@@ -13,10 +18,10 @@ export class Supervisor {
   private config: Config;
   private worker: Worker;
   private demo: Worker;
-  private publication?: PublicationDemo;
+  private fixture?: Fixture;
 
-  constructor(store: Store, config: Config, worker: Worker, mockDelay?: number, publication?: PublicationDemo) {
-    this.publication = publication;
+  constructor(store: Store, config: Config, worker: Worker, mockDelay?: number, fixture?: Fixture) {
+    this.fixture = fixture;
     this.demo = simulate(mockDelay);
     this.store = store;
     this.config = config;
@@ -36,11 +41,11 @@ export class Supervisor {
     const scratch = projectId === project.id && project.executionProfileIds.includes(executionProfileId) &&
       environmentId === undefined;
     const demo = demoEnabled(this.config) && demoScope(spec);
-    const run = scratch ? this.worker : demo ? this.demo : this.publication?.accepts(spec) ? this.publication.run : null;
+    const run = scratch ? this.worker : demo ? this.demo : this.fixture?.accepts(spec) ? this.fixture.run : null;
     if (!run || !this.config.models.includes(modelId)) {
       throw new ApiError(403, 'not_allowed', 'Project, environment, profile or model not allowed.');
     }
-    if (existing && (this.publication?.busy(existing.id) || !['succeeded', 'failed', 'cancelled'].includes(existing.state))) {
+    if (existing && (this.fixture?.busy?.(existing.id) || !['succeeded', 'failed', 'cancelled'].includes(existing.state))) {
       throw new ApiError(409, 'not_ready', 'Cannot follow up in this state.');
     }
     const agent = this.store.enqueue(key, request, spec, existing?.id);
