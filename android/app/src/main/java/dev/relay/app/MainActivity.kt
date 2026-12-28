@@ -144,7 +144,7 @@ private fun Relay(vm: RelayViewModel) {
                         Connection(vm.connection, vm.online, vm::refresh)
                     } else Detail(timeline, vm.dashboard, vm.online, vm.connection, vm.reply, vm.busy, vm.retryReply,
                         vm.error, { vm.reply = it }, vm::followUp, vm::stop, vm::refresh, vm::back,
-                        vm::openReview, vm::openPublication, vm.fromHistory)
+                        vm::openReview, vm::openPublication, vm.fromHistory, vm.station?.ui, vm::answerStation)
                 }
                 Screen.Review -> Review(vm.review, vm.dashboard.project(REVIEW_PROJECT), vm.online, vm.connection,
                     vm.busy, vm::editMessage, vm::loadMore, vm::decide, vm::refresh, vm::back)

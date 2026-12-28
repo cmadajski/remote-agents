@@ -203,6 +203,121 @@ class InputSessionTest {
         }
     }
 
+    private fun detail() = initial.fold(Timeline(agent), Timeline::apply)
+
+    @Test fun stationControlsRequireMatchingLiveDetailAndFreshDisplayIdentity() = runBlocking {
+        val control = StationControl(session())
+        val history = detail()
+        val mismatched = history.copy(stationQuestion = history.stationQuestion!!.copy(requestId = UUID.randomUUID().toString()))
+        control.check(mismatched, health)
+        assertNull(control.ui)
+        control.check(history, health)
+        val old = control.ui as StationOffer
+        control.invalidate() // same hook used on background, refresh and stream loss
+        assertNull(control.ui)
+        assertFalse(control.answer(old, InputDecision.approve, history, health))
+        control.check(history, health)
+        val fresh = control.ui as StationOffer
+        assertNotSame(old, fresh)
+        assertFalse(control.answer(old, InputDecision.approve, history, health))
+        assertFalse(control.answer(fresh, InputDecision.approve, history, health.copy(adapter = "pi")))
+        assertNull(control.ui)
+        for (changed in listOf(mismatched, history.copy(cursor = 4), history.copy(agent = agent.copy(projectId = "scratch")),
+            history.copy(agent = agent.copy(state = RunState.cancel_requested)), history.apply(resolved),
+            history.copy(agent = agent.copy(runId = UUID.randomUUID().toString())),
+            history.apply(event(6, "run.settled", """{"state":"cancelled"}""")))) {
+            control.check(history, health)
+            val shown = control.ui as StationOffer
+            assertFalse(control.answer(shown, InputDecision.approve, changed, health))
+            assertNull(control.ui)
+            assertFalse(control.answer(shown, InputDecision.approve, history, health))
+        }
+        assertTrue(posts.isEmpty())
+        control.check(history, health)
+        val verified = control.ui as StationOffer
+        assertTrue(control.answer(verified, InputDecision.approve, history, health))
+        assertEquals(StationNotice.Recorded, control.ui)
+        assertFalse(control.answer(verified, InputDecision.deny, history, health))
+        assertEquals(1, posts.size)
+    }
+
+    @Test fun stationControlsCloseAtExpiryEvenIfTheClickBeatsTheTimer() = runBlocking {
+        val history = detail()
+        for (clickFirst in listOf(true, false)) {
+            now = Instant.parse(time)
+            val control = StationControl(session())
+            control.check(history, health)
+            val shown = control.ui as StationOffer
+            now = Instant.parse(deadline)
+            if (!clickFirst) control.expireWhenDue()
+            assertFalse(control.answer(shown, InputDecision.deny, history, health))
+            assertEquals(StationNotice.Expired, control.ui)
+        }
+        assertTrue(posts.isEmpty())
+    }
+
+    @Test(timeout = 5000) fun backgroundDuringVerificationOrSendingCannotRestoreControlsOrSubmitAgain() = runBlocking {
+        val history = detail()
+        val control = StationControl(session())
+        val reading = CompletableDeferred<Unit>()
+        val releaseRead = CountDownLatch(1)
+        page = {
+            reading.complete(Unit)
+            check(releaseRead.await(2, TimeUnit.SECONDS))
+            EventPage(initial, 5)
+        }
+        val read = launch { control.check(history, health) }
+        reading.await()
+        assertEquals(StationNotice.Checking, control.ui)
+        control.invalidate()
+        releaseRead.countDown()
+        read.join()
+        assertNull(control.ui)
+        control.check(history, health)
+        val offer = control.ui as StationOffer
+        val sending = CompletableDeferred<Unit>()
+        val releasePost = CountDownLatch(1)
+        answer = {
+            sending.complete(Unit)
+            check(releasePost.await(2, TimeUnit.SECONDS))
+            204 to ""
+        }
+        val post = launch { control.answer(offer, InputDecision.approve, history, health) }
+        sending.await()
+        assertEquals(StationNotice.Sending, control.ui)
+        assertFalse(control.answer(offer, InputDecision.approve, history, health))
+        control.invalidate()
+        releasePost.countDown()
+        post.join()
+        assertNull(control.ui)
+        control.check(history, health)
+        assertFalse(control.ui is StationOffer)
+        assertEquals(1, posts.size)
+    }
+
+    @Test fun stationControlsOfferOnlyMatchingManualRetryUntilResolutionReplays() = runBlocking {
+        val history = detail()
+        val control = StationControl(session())
+        control.check(history, health)
+        val shown = control.ui as StationOffer
+        answer = { throw IOException("lost") }
+        assertTrue(runCatching { control.answer(shown, InputDecision.deny, history, health) }.exceptionOrNull() is IOException)
+        assertEquals(StationNotice.Unknown, control.ui)
+        control.check(history, health)
+        val retry = control.ui as StationOffer
+        assertEquals(InputDecision.deny, retry.retry)
+        assertFalse(control.answer(retry, InputDecision.approve, history, health))
+        assertEquals(1, posts.size)
+        answer = { 204 to "" }
+        assertTrue(control.answer(retry, InputDecision.deny, history, health))
+        snapshot = agent.copy(latestSeq = 6)
+        page = { EventPage(listOf(resolved), 6) }
+        control.check(history.apply(resolved), health)
+        assertEquals(StationNotice.Denied, control.ui)
+        assertEquals(2, posts.size)
+        assertEquals(posts.first().header("Idempotency-Key"), posts.last().header("Idempotency-Key"))
+    }
+
     @Test fun staleAnswersAndUnexpectedSuccessNeverClaimResolutionOrEchoHostErrors() = runBlocking {
         for (code in listOf(401, 409, 503, 200, 204)) {
             answer = { code to """{"code":"stale_input","message":"not public"}""" }

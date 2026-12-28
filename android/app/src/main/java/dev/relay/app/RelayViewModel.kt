@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import java.io.IOException
 import java.time.Instant
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
@@ -26,7 +27,7 @@ data class Dashboard(
 ) {
     val availableProjects = projects.filter {
         when (it.id) {
-            INPUT_PROJECT -> false // Pipe test only; no launch or approval UI.
+            INPUT_PROJECT -> false // Only existing agents on the injected test host; no launch UI.
             REVIEW_PROJECT -> health?.reviewFixture == true
             in publicationProjects -> health?.allowsPublication(it.id) == true
             else -> true
@@ -62,6 +63,8 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     internal var review by mutableStateOf(ReviewState())
         private set
     internal var publication by mutableStateOf(PublicationState())
+        private set
+    internal var station by mutableStateOf<StationControl?>(null)
         private set
     var online by mutableStateOf(false)
         private set
@@ -105,6 +108,8 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
         error = null
         review = ReviewState()
         publication = PublicationState()
+        station?.invalidate()
+        station = null
         if (next != Screen.Detail) {
             detailId = null
             timeline = null
@@ -260,7 +265,7 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 connection = "Replaying events…"
                 val snapshot = client.agent(id)
-                if (snapshot.projectId == REVIEW_PROJECT || snapshot.projectId in publicationProjects) {
+                if (snapshot.projectId == INPUT_PROJECT || snapshot.projectId == REVIEW_PROJECT || snapshot.projectId in publicationProjects) {
                     dashboard = dashboard.copy(health = client.health())
                 }
                 currentCoroutineContext().ensureActive()
@@ -279,10 +284,15 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                     if (event == null) {
                         online = true
                         connection = "Live"
+                        if (screen == Screen.Detail && snapshot.projectId == INPUT_PROJECT) checkStation(client)
                         if (screen == Screen.Review) loadChanges()
                         if (screen == Screen.Publication && !busy) loadPublication()
                     } else {
-                        updateTimeline(checkNotNull(timeline).apply(event))
+                        val previous = checkNotNull(timeline)
+                        val next = previous.apply(event)
+                        updateTimeline(next)
+                        if (snapshot.projectId == INPUT_PROJECT && next !== previous && (event.type == "input.requested" ||
+                                event.type == "input.resolved" || event.type == "run.settled")) checkStation(client)
                         backoff = 1_000L
                     }
                 }
@@ -304,7 +314,9 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun updateTimeline(next: Timeline) {
-        val before = checkNotNull(timeline).agent
+        val previous = checkNotNull(timeline)
+        val before = previous.agent
+        if (station != null && (previous.cursor != next.cursor || before != next.agent)) cancelPageRead()
         timeline = next
         val agent = next.agent
         if (before.runId != agent.runId || before.state != agent.state || before.projectId != agent.projectId ||
@@ -323,6 +335,43 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun checkStation(client: RelayApi) {
+        val current = timeline ?: return
+        val health = dashboard.health
+        if (!foreground || !online || busy || screen != Screen.Detail || !current.stationFixture(health)) return
+        val control = station ?: StationControl(InputSession(client, current.agent.id)).also { station = it }
+        pageRead?.cancel()
+        pageRead = viewModelScope.launch {
+            try {
+                control.check(current, health)
+                ensureActive()
+                control.expireWhenDue()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ensureActive()
+                control.invalidate()
+                monitor?.cancel()
+                online = false
+                connection = e.userMessage()
+            }
+        }
+    }
+
+    internal fun answerStation(offer: StationOffer, decision: InputDecision) = command {
+        val current = timeline ?: return@command
+        val control = station ?: return@command
+        if (!foreground || !online || screen != Screen.Detail) return@command
+        try {
+            if (!control.answer(offer, decision, current, dashboard.health)) return@command
+        } catch (error: IOException) {
+            if (error is HttpFailure) throw error
+            // An uncertain write is not a failed decision. The fresh replay
+            // will show the result or offer only the same explicit retry.
+        }
+        if (control === station && foreground) refresh() // GET-only reconciliation
+    }
+
     fun openReview() {
         if (screen != Screen.Detail || !online || busy || timeline?.canReview(dashboard.health) != true) return
         screen = Screen.Review
@@ -332,6 +381,7 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     private fun cancelPageRead() {
         pageRead?.cancel()
         pageRead = null
+        station?.invalidate()
         if (review.loading) review = review.copy(loading = false)
         publication = publication.invalidate()
     }
@@ -539,6 +589,7 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     fun followUp() = command {
         val current = timeline ?: return@command
         if (screen != Screen.Detail || !online || !current.canFollowUp || !reply.validPrompt()) return@command
+        if (current.agent.projectId == INPUT_PROJECT) return@command
         if (current.agent.projectId in publicationProjects && !current.agent.publicationFixture(dashboard.health)) return@command
         val submission = replyAttempt.forRequest(FollowUp(reply))
         replyAttempt = submission
@@ -553,6 +604,7 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     fun stop(confirmedRun: String) = command {
         val current = timeline ?: return@command
         if (!online || !current.caughtUp || !current.agent.state.canStop || current.agent.runId != confirmedRun) return@command
+        if (station != null) cancelPageRead()
         val snapshot = checkNotNull(api).cancel(current.agent.id, confirmedRun)
         updateTimeline(checkNotNull(timeline).snapshot(snapshot))
         refresh()

@@ -24,6 +24,8 @@ For [Phase 2K](input-fixture.md), `(cd server && node --test test/input.test.ts)
 
 For [Phase 2L](input-fixture.md#phase-2l--kotlin-replay-and-explicit-answers), run the offline JVM state checks and optionally the Kotlin-to-Pi pipe test with explicit absolute Node and Pi paths. No device, live provider or server configuration required. An HTTP acknowledgement is not evidence of Pi execution.
 
+For [Phase 2M](input-fixture.md#phase-2m--fixture-only-compose-dialog), the same JVM checks exercise the station dialog controller. Assemble the instrumentation APK offline to compile the interaction tests only. No live test host, device installation or new approval route.
+
 ## Local exercise
 
 With the mock running, use a second private Bash terminal with `curl`, `uuidgen` and `jq`. Keep shell tracing off. Read the Relay token interactively; do not put it on a command line or in a URL.

@@ -85,11 +85,12 @@ fun AgentList(
 }
 
 @Composable
-fun Detail(
+internal fun Detail(
     history: Timeline, dashboard: Dashboard, online: Boolean, connection: String, reply: String,
     busy: Boolean, retry: Boolean, error: String?, edit: (String) -> Unit, send: () -> Unit,
     stop: (String) -> Unit, refresh: () -> Unit, back: () -> Unit, review: () -> Unit,
     publication: () -> Unit = {}, fromHistory: Boolean = false,
+    station: StationUi? = null, answerStation: (StationOffer, InputDecision) -> Unit = { _, _ -> },
 ) {
     val agent = history.agent
     var confirming by remember(agent.runId, agent.state.canStop) { mutableStateOf(false) }
@@ -129,6 +130,10 @@ fun Detail(
         item(key = "actions") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
+                if (agent.projectId == INPUT_PROJECT) {
+                    Caption("Synthetic station · test only", color = Attention)
+                    if (station != null) StationPanel(station, history, dashboard.health, online, busy, answerStation)
+                }
                 if (agent.projectId == REVIEW_PROJECT) {
                     Caption("Synthetic · ${agent.environmentId.orEmpty()} · ${profileLabel(agent.executionProfileId)}")
                     if (history.canReview(dashboard.health)) {
@@ -148,6 +153,7 @@ fun Detail(
                 when {
                     agent.projectId in publicationProjects && !agent.publicationFixture(dashboard.health) ->
                         Caption("Local Git demo unavailable.", color = Attention)
+                    agent.projectId == INPUT_PROJECT -> Caption("New turns are controlled by the test host.")
                     history.canFollowUp -> {
                         HorizontalDivider()
                         Prompt("Follow-up", reply, !busy, edit, minLines = 1)

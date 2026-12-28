@@ -25,6 +25,8 @@ data class Timeline(
     val partial: String = "",
     val settledRun: String? = null,
     val truncated: Boolean = false,
+    // A tail hint only. The fixture must independently verify it before offering a decision.
+    val stationQuestion: StationQuestion? = null,
 ) {
     val caughtUp get() = cursor >= agent.latestSeq
     val canFollowUp get() = caughtUp && agent.state.allowsFollowUp && settledRun == agent.runId
@@ -83,6 +85,8 @@ data class Timeline(
             partial = draft,
             settledRun = settled,
             truncated = truncated || (entry != null && entries.size == VISIBLE_ENTRIES),
+            stationQuestion = if (agent.projectId == INPUT_PROJECT && event.type == "input.requested")
+                event.stationQuestion() else null,
         )
     }
 }

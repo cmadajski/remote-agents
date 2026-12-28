@@ -14,7 +14,7 @@ internal val inputUuid = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 @Serializable internal data class InputAnswer(val runId: String, val decision: InputDecision)
 
 // The only supported question is fixed locally. Never display Pi-supplied dialog text.
-internal data class StationQuestion(
+data class StationQuestion(
     val agentId: String, val runId: String, val requestId: String, val issued: Instant, val expires: Instant,
 ) {
     fun current(now: Instant) = now >= issued && now < expires
@@ -22,13 +22,22 @@ internal data class StationQuestion(
 
 private fun Event.string(key: String) = payload.getValue(key).jsonPrimitive.also { require(it.isString) }.content
 
+internal fun Event.stationQuestion(): StationQuestion {
+    require(type == "input.requested" && payload.size == 3 && string("action") == "preview_station")
+    val id = string("requestId")
+    val issued = Instant.parse(timestamp)
+    val expiry = string("expiresAt")
+    val expires = Instant.parse(expiry)
+    require(inputUuid.matches(id) && expiry.endsWith('Z') && expires > issued && expires <= issued.plusSeconds(30))
+    return StationQuestion(agentId, runId, id, issued, expires)
+}
+
 /** Fold the actual journal, not the snapshot state. Keep the decision separate from tool/run success. */
 private data class InputReplay(
     val timeline: Timeline,
     val previewStarted: Boolean = false,
     val question: StationQuestion? = null,
     val resolution: String? = null,
-    val requestedAt: Long = 0,
 ) {
     fun apply(event: Event): InputReplay {
         val next = timeline.apply(event) // schema, agent, duplicate and gap checks
@@ -45,13 +54,7 @@ private data class InputReplay(
             "tool.started" -> advanced.copy(previewStarted = event.string("name") == "station_preview")
             "input.requested" -> {
                 require(previewStarted && question == null && next.agent.state == RunState.running)
-                require(event.payload.size == 3 && event.string("action") == "preview_station")
-                val id = event.string("requestId")
-                val issued = Instant.parse(event.timestamp)
-                val expiry = event.string("expiresAt")
-                val expires = Instant.parse(expiry)
-                require(inputUuid.matches(id) && expiry.endsWith('Z') && expires > issued && expires <= issued.plusSeconds(30))
-                advanced.copy(question = StationQuestion(event.agentId, event.runId, id, issued, expires), requestedAt = event.seq)
+                advanced.copy(question = requireNotNull(next.stationQuestion))
             }
             "input.resolved" -> {
                 require(resolution == null && event.payload.size == 2 && event.string("requestId") == question?.requestId)
@@ -82,6 +85,9 @@ internal class InputSession(
     val timeline get() = replay?.timeline
     val resolution get() = replay?.resolution
     val pending get() = offered?.takeIf { it.current(clock.instant()) }
+    val retryDecision get() = attempt?.takeIf { it.retryable }?.submission?.body?.decision
+    val waiting get() = replay?.question != null && resolution == null
+    fun remainingMillis(question: StationQuestion) = question.expires.toEpochMilli() - clock.millis()
 
     fun disconnect() {
         generation++
@@ -129,8 +135,8 @@ internal class InputSession(
         // Only the last event can be the waiting question. A new display token
         // invalidates even a pre-disconnect click for the same request UUID.
         if (next.timeline.agent.state == RunState.running && next.resolution == null &&
-            next.requestedAt == highWater && (attempt == null || attempt?.retryable == true)) {
-            offered = next.question?.copy()
+            (attempt == null || attempt?.retryable == true)) {
+            offered = next.timeline.stationQuestion?.copy()
         }
     }
 

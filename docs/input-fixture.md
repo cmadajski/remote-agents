@@ -1,6 +1,6 @@
 # Phase 2K — one synthetic Pi confirmation
 
-**Test only.** Can Relay wait for an explicit decision, deliver it to the right Pi process and survive disconnects without sending it twice? The only question is **Show the synthetic station name?** The possible tool results are the literal `Summit` and `Withheld`. No files are read by the tool. This is not a permission system, approval for other tools or an Android dialog.
+**Test only.** Can Relay wait for an explicit decision, deliver it to the right Pi process and survive disconnects without sending it twice? The only question is **Show the synthetic station name?** The possible tool results are the literal `Summit` and `Withheld`. No files are read by the tool. This is not a permission system or approval for other tools. The [Compose dialog](#phase-2m--fixture-only-compose-dialog) is for this fixture alone.
 
 ## Reproduce
 
@@ -27,7 +27,7 @@ The [real CLI test](../server/test/input-local.ts) uses a fresh private HOME, ag
 
 ## Phase 2L — Kotlin replay and explicit answers
 
-The [headless Kotlin client](../android/app/src/main/java/dev/relay/app/InputSession.kt) uses the existing [RelayApi](../android/app/src/main/java/dev/relay/app/RelayApi.kt) and timeline. No Compose controls are enabled. The test catalog entry is excluded from the app's available projects. Only an authenticated v1 mock with replay and `input_fixture` as its sole fixture can arm a question.
+The [headless Kotlin client](../android/app/src/main/java/dev/relay/app/InputSession.kt) uses the existing [RelayApi](../android/app/src/main/java/dev/relay/app/RelayApi.kt) and timeline. The test catalog entry is excluded from the app's available projects. Only an authenticated v1 mock with replay and `input_fixture` as its sole fixture can arm a question.
 
 With [Android build prerequisites](../android/README.md#build) and the server dependencies above, from the repository root:
 
@@ -45,3 +45,19 @@ Check `android/app/build/test-results/testDebugUnitTest/TEST-dev.relay.app.Input
 - The current run must be running, and its last event must be a valid `preview_station` request immediately following `station_preview`. Validate the deadline against the event time and check the client clock again at submission. The host remains authoritative. `disconnect()` invalidates both the displayed question and any in-flight refresh. A new read gives a new display identity even for the same UUID.
 - `answer()` accepts only that exact display instance and an explicit `approve` or `deny`. The authenticated POST is one-shot. No reconnect, error or timeout triggers a write. An ambiguous I/O failure permits only an explicit identical retry with the original key while the same request is still pending after refresh. A rejection, malformed response or recorded `204` does not reopen it. Only replay reports the resolution; `run.settled` reports the run outcome.
 - This proves REST replay and client logic, not WebSocket lifecycle integration on Android, device UI, clocks in sync or real permissions. The pipe test retires its temporary server root. No installation, server migration, state conversion or rollback required.
+
+## Phase 2M — fixture-only Compose dialog
+
+[StationControl](../android/app/src/main/java/dev/relay/app/StationControl.kt) connects 2L to the existing agent detail monitor. Only an already-open `input-demo` agent with the exact profile, model, no environment and isolated mock capability qualifies. No launch or follow-up control for this project. The test harness drives turns. The normal daemon still does not offer this project, and the pipe tests do not expose a phone endpoint.
+
+1. The detail stream is a **hint**, not approval authority. At connection and on a request, resolution or settlement, check a fresh REST replay independently. Require the same agent, run, state, contiguous cursor and complete tail question, including ID and expiry. The only allowed action is `preview_station`. No title, message, prompt or choice label supplied by Pi is rendered in the dialog.
+2. **Review station question** opens a scrollable dialog showing the local expiry time and fixed consequence. **Not now**, Back and dismissal send nothing. **Approve once** and **Deny** apply only to this display instance. Stop still targets the run, not the question. The dialog is neither saved nor restored on rotation.
+3. Leaving detail, backgrounding, a stream gap, reconnect, new activity, stop or expiry revokes the offer. Check the deadline again on click. A late read or POST cannot restore an old dialog. A write already dispatched can still finish. Reconnect checks the journal; an unconfirmed I/O failure with the exact request still pending offers only an explicit matching retry. **Recorded** does not imply Pi received a decision or completed successfully.
+
+The [JVM checks above](#phase-2l--kotlin-replay-and-explicit-answers) exercise matching timelines, expiry, stale clicks, cancellation of offers during slow reads and sends, and ambiguous retries. The scripted Pi pipe test also runs the controller, using REST as a stand-in for the live detail. It does **not** exercise the Android WebSocket or activity lifecycle directly. Build the [Compose interaction tests](../android/app/src/androidTest/java/dev/relay/app/StationPanelTest.kt) without a device:
+
+```sh
+(cd android && ./gradlew --offline :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug)
+```
+
+This compiles but does not run the instrumentation tests. Execution, rotation, backgrounding, large-font and TalkBack acceptance on a device remain separate operator-approved checks. No daemon, credential, deployment or database change. Close the test and retire its temporary state as in 2L.

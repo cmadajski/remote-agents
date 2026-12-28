@@ -77,6 +77,12 @@ The [Kotlin-to-Pi test](../docs/coding-publication.md) is the only end-to-end ho
 
 The [Kotlin confirmation check](../docs/input-fixture.md#phase-2l--kotlin-replay-and-explicit-answers) exercises `InputSession` and `RelayApi` against a test-only Pi fixture. It requires an explicit decision for a current, replayed station question. The check covers expiry, stale decisions, a lost reply, denial and cancellation. No input project in the launch UI, live approval permissions or phone changes. The real-CLI integration requires separate Node and Pi path opt-ins; ordinary JVM tests use interceptors only.
 
+## Phase 2M · Fixture-only confirmation dialog
+
+Only on an existing `input-demo` test agent, **Review station question** appears after the live detail and a fresh authenticated replay agree on the exact pending request. **Approve once** lets the fixed tool return the synthetic station name to the scripted provider. **Deny** withholds it. **Not now** dismisses without answering. The local deadline, backgrounding, connection loss or new activity closes the dialog. A new display requires a new tap. An uncertain send never triggers an automatic retry.
+
+The [offline checks](../docs/input-fixture.md#phase-2m--fixture-only-compose-dialog) exercise the controller and compile the Compose tests. No phone test or new host mode. The normal daemon, launch picker, scratch agents and Git workflows cannot use this dialog.
+
 ## Planned QR code pairing
 
 **Not implemented yet.** The goal is to pair once without typing a long token, then reconnect silently using Android Keystore.
