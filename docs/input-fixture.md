@@ -61,3 +61,18 @@ The [JVM checks above](#phase-2l--kotlin-replay-and-explicit-answers) exercise m
 ```
 
 This compiles but does not run the instrumentation tests. Execution, rotation, backgrounding, large-font and TalkBack acceptance on a device remain separate operator-approved checks. No daemon, credential, deployment or database change. Close the test and retire its temporary state as in 2L.
+
+## Phase 2N — offline detail stream
+
+Run the eight [detail stream tests](../android/app/src/test/java/dev/relay/app/DetailStreamTest.kt) from the repository root with the existing Android build dependencies:
+
+```sh
+(cd android && ./gradlew --offline :app:testDebugUnitTest --tests dev.relay.app.DetailStreamTest --rerun)
+```
+
+The Android ViewModel owns [RelayState](../android/app/src/main/java/dev/relay/app/RelayViewModel.kt) in `viewModelScope`. The JVM tests run that same monitor on a single caller thread, using synthetic credentials, intercepted HTTP and a scripted `WebSocket.Factory`. They exercise the production upgrade request, listener, JSON decoding, replay, foreground transitions and decision path. The socket double calls the listener directly; it does **not** test a wire handshake, TLS, a real Android activity, Compose or the server. The separate 2L pipe test still uses REST with real scripted Pi.
+
+- A REST page can advertise a newer `latestSeq` than the snapshot. A skipped WebSocket sequence or an unsupported question can also prove that the displayed request is no longer the tail. For `input-demo`, keep that target across reconnects without moving the applied cursor or replacing the snapshot state. Backfill through it before upgrading again. An older snapshot or page cannot erase the gap. Overlapping events count once.
+- The checks cover rejected upgrades, binary frames, stale taps, late reads after backgrounding, resolution before settlement and a disconnect with a POST in flight. If the reply is lost, replay can show a denial without another write. If the request is still pending, retry requires a fresh tap for the same decision and key. Scratch never starts station verification.
+
+No Node or Pi opt-in, real credential, listener, DNS, device, storage write or host setup for these tests. State is in memory and discarded at test exit; no migration or cleanup required.

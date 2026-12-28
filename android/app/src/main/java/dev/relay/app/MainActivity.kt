@@ -36,16 +36,16 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
-        setContent { RelayTheme { Relay(relay) } }
+        setContent { RelayTheme { Relay(relay.state) } }
     }
 
     override fun onStart() {
         super.onStart()
-        relay.setForeground(true)
+        relay.state.setForeground(true)
     }
 
     override fun onStop() {
-        relay.setForeground(false)
+        relay.state.setForeground(false)
         super.onStop()
     }
 }
@@ -116,7 +116,7 @@ fun Connection(message: String, online: Boolean, refresh: () -> Unit) {
 }
 
 @Composable
-private fun Relay(vm: RelayViewModel) {
+private fun Relay(vm: RelayState) {
     val canBack = vm.screen != Screen.Agents && vm.origin != null
     BackHandler(enabled = canBack || vm.busy) { vm.back() }
     val agentsScroll = rememberLazyListState()

@@ -76,8 +76,15 @@ private const val MAX_FRAME = 512 * 1024
 private const val MAX_PUBLICATION = 512L * 1024
 private val jsonType = "application/json; charset=utf-8".toMediaType()
 
-class RelayApi internal constructor(private val credentials: Credentials, private val client: () -> OkHttpClient) {
-    internal constructor(credentials: Credentials, client: OkHttpClient) : this(credentials, { client })
+class RelayApi private constructor(
+    private val credentials: Credentials,
+    private val client: () -> OkHttpClient,
+    private val sockets: () -> WebSocket.Factory,
+) {
+    // Resolve the device transport on each upgrade too (including the debug VPN route check).
+    internal constructor(credentials: Credentials, client: () -> OkHttpClient) : this(credentials, client, client)
+    internal constructor(credentials: Credentials, client: OkHttpClient, sockets: WebSocket.Factory = client) :
+        this(credentials, { client }, { sockets })
 
     val origin = credentials.origin.toString().removeSuffix("/")
     private val base = credentials.origin.newBuilder().addPathSegments("api/v1").build()
@@ -295,7 +302,7 @@ class RelayApi internal constructor(private val credentials: Credentials, privat
         .addQueryParameter("agentId", id).addQueryParameter("after", after.toString()).build()).build()
 
     fun stream(id: String, after: Long): Flow<Event?> = callbackFlow<String?> {
-        val socket = client().newWebSocket(streamRequest(id, after), object : WebSocketListener() {
+        val socket = sockets().newWebSocket(streamRequest(id, after), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 trySend(null)
             }

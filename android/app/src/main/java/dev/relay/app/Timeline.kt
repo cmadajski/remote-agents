@@ -27,8 +27,11 @@ data class Timeline(
     val truncated: Boolean = false,
     // A tail hint only. The fixture must independently verify it before offering a decision.
     val stationQuestion: StationQuestion? = null,
+    // A page or gap can prove a newer tail exists without giving us its agent state.
+    val replayThrough: Long = 0,
 ) {
-    val caughtUp get() = cursor >= agent.latestSeq
+    internal val replayTarget get() = maxOf(agent.latestSeq, replayThrough)
+    val caughtUp get() = cursor >= replayTarget
     val canFollowUp get() = caughtUp && agent.state.allowsFollowUp && settledRun == agent.runId
 
     fun snapshot(next: Agent): Timeline {
@@ -87,6 +90,7 @@ data class Timeline(
             truncated = truncated || (entry != null && entries.size == VISIBLE_ENTRIES),
             stationQuestion = if (agent.projectId == INPUT_PROJECT && event.type == "input.requested")
                 event.stationQuestion() else null,
+            replayThrough = if (event.seq < replayThrough) replayThrough else 0,
         )
     }
 }

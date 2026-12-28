@@ -10,6 +10,7 @@ import java.io.IOException
 import java.time.Instant
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -40,7 +41,15 @@ data class Dashboard(
 }
 
 class RelayViewModel(application: Application) : AndroidViewModel(application) {
-    private val store = CredentialStore(application)
+    internal val state = RelayState(viewModelScope, CredentialStore(application)) { deviceApi(application, it) }
+}
+
+/** One main-thread state owner. Only the Android wrapper needs an Application or the Keystore. */
+internal class RelayState(
+    private val scope: CoroutineScope,
+    private val store: SavedConnection,
+    private val createApi: (Credentials) -> RelayApi,
+) {
     private var api: RelayApi? = null
     private var monitor: Job? = null
     private var pageRead: Job? = null
@@ -83,9 +92,9 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
     val retryReply get() = replyAttempt?.body?.prompt == reply
 
     init {
-        viewModelScope.launch {
+        scope.launch {
             try {
-                api = withContext(Dispatchers.IO) { store.load()?.let { deviceApi(application, it) } }
+                api = withContext(Dispatchers.IO) { store.load()?.let(createApi) }
                 navigate(if (api == null) Screen.Settings else Screen.Agents)
             } catch (e: CancellationException) {
                 throw e
@@ -189,7 +198,7 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
         connection = "Connecting…"
         val client = api ?: return
         if (!foreground) return
-        monitor = viewModelScope.launch {
+        monitor = scope.launch {
             when (screen) {
                 Screen.Detail, Screen.Review, Screen.Publication -> watch(client, checkNotNull(detailId))
                 Screen.Agents, Screen.Projects, Screen.NewAgent, Screen.Host, Screen.History -> poll(client, read)
@@ -271,11 +280,17 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                 currentCoroutineContext().ensureActive()
                 val current = timeline
                 if (current == null) timeline = Timeline(snapshot) else updateTimeline(current.snapshot(snapshot))
-                while (!checkNotNull(timeline).caughtUp) {
-                    val cursor = checkNotNull(timeline).cursor
-                    val page = client.events(id, cursor)
+                while (true) {
+                    val history = checkNotNull(timeline)
+                    if (history.caughtUp) break
+                    val page = client.events(id, history.cursor)
+                    if (history.agent.projectId == INPUT_PROJECT) {
+                        expectStationReplay(page.latestSeq)
+                        if (page.latestSeq < history.replayTarget || page.events.size > 50 ||
+                            page.events.any { it.seq > page.latestSeq }) throw SequenceGap()
+                    }
                     val next = page.events.fold(checkNotNull(timeline), Timeline::apply)
-                    if (next.cursor == cursor) throw SequenceGap()
+                    if (next.cursor == history.cursor) throw SequenceGap()
                     updateTimeline(next)
                 }
                 connection = "Connecting stream…"
@@ -289,7 +304,16 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                         if (screen == Screen.Publication && !busy) loadPublication()
                     } else {
                         val previous = checkNotNull(timeline)
-                        val next = previous.apply(event)
+                        val next = try {
+                            previous.apply(event)
+                        } catch (invalid: Exception) {
+                            // A skipped event or an unsupported payload still proves the
+                            // previous station question is no longer the verified tail.
+                            if (previous.agent.projectId == INPUT_PROJECT && event.agentId == id && event.schemaVersion == 1) {
+                                expectStationReplay(event.seq)
+                            }
+                            throw invalid
+                        }
                         updateTimeline(next)
                         if (snapshot.projectId == INPUT_PROJECT && next !== previous && (event.type == "input.requested" ||
                                 event.type == "input.resolved" || event.type == "run.settled")) checkStation(client)
@@ -311,6 +335,15 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                 backoff = (backoff * 2).coerceAtMost(30_000L)
             }
         }
+    }
+
+    // Remember even across a disconnect or stale snapshot. Do not advance the cursor
+    // or replace the snapshot's latestSeq: both would skip applying missing state changes.
+    private fun expectStationReplay(through: Long) {
+        val history = checkNotNull(timeline)
+        if (through <= history.replayTarget) return
+        if (station != null) cancelPageRead()
+        timeline = history.copy(replayThrough = through)
     }
 
     private fun updateTimeline(next: Timeline) {
@@ -341,7 +374,7 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
         if (!foreground || !online || busy || screen != Screen.Detail || !current.stationFixture(health)) return
         val control = station ?: StationControl(InputSession(client, current.agent.id)).also { station = it }
         pageRead?.cancel()
-        pageRead = viewModelScope.launch {
+        pageRead = scope.launch {
             try {
                 control.check(current, health)
                 ensureActive()
@@ -399,7 +432,7 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
         val offset = if (more) current?.nextOffset ?: return else 0
         val revision = if (more) current?.revision else null
         review = review.copy(loading = true)
-        pageRead = viewModelScope.launch {
+        pageRead = scope.launch {
             try {
                 val page = checkNotNull(api).changes(history.agent.id, offset, revision)
                 ensureActive()
@@ -474,7 +507,7 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
         val client = checkNotNull(api)
         val id = history.agent.id
         publication = publication.copy(loading = true)
-        pageRead = viewModelScope.launch {
+        pageRead = scope.launch {
             try {
                 if (request == null) {
                     val status = client.publication(id)
@@ -531,7 +564,7 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
         if (busy) return
         busy = true
         error = null
-        viewModelScope.launch {
+        scope.launch {
             try {
                 block()
             } catch (e: CancellationException) {
@@ -547,7 +580,7 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
 
     fun connect(origin: String, token: String) = command {
         val credentials = Credentials(requireNotNull(parseOrigin(origin)), token)
-        val candidate = deviceApi(getApplication(), credentials)
+        val candidate = createApi(credentials)
         candidate.health() // Authenticate before replacing the known connection.
         try {
             withContext(Dispatchers.IO) { store.save(credentials) }

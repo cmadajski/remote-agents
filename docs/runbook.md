@@ -26,6 +26,8 @@ For [Phase 2L](input-fixture.md#phase-2l--kotlin-replay-and-explicit-answers), r
 
 For [Phase 2M](input-fixture.md#phase-2m--fixture-only-compose-dialog), the same JVM checks exercise the station dialog controller. Assemble the instrumentation APK offline to compile the interaction tests only. No live test host, device installation or new approval route.
 
+For [Phase 2N](input-fixture.md#phase-2n--offline-detail-stream), `(cd android && ./gradlew --offline :app:testDebugUnitTest --tests dev.relay.app.DetailStreamTest --rerun)` drives foreground changes, stream gaps and lost replies through scripted socket callbacks and intercepted REST. No device, listener or Pi opt-in.
+
 ## Local exercise
 
 With the mock running, use a second private Bash terminal with `curl`, `uuidgen` and `jq`. Keep shell tracing off. Read the Relay token interactively; do not put it on a command line or in a URL.

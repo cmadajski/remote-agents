@@ -11,8 +11,14 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+internal interface SavedConnection {
+    fun load(): Credentials?
+    fun save(credentials: Credentials)
+    fun clear()
+}
+
 /** Single encrypted, atomic record: changing the host can never inherit the old token. */
-class CredentialStore(context: Context) {
+internal class CredentialStore(context: Context) : SavedConnection {
     private val file = AtomicFile(File(context.noBackupFilesDir, "connection.v1"))
     private val alias = "relay.connection.v1"
     private val provider = "AndroidKeyStore"
@@ -31,7 +37,7 @@ class CredentialStore(context: Context) {
         }
     }
 
-    fun save(credentials: Credentials) {
+    override fun save(credentials: Credentials) {
         val key = keyStore().getKey(alias, null) ?: newKey()
         val aes = cipher().apply { init(Cipher.ENCRYPT_MODE, key) }
         val plain = "${credentials.origin}\n${credentials.token}".toByteArray()
@@ -48,7 +54,7 @@ class CredentialStore(context: Context) {
         }
     }
 
-    fun load(): Credentials? {
+    override fun load(): Credentials? {
         if (!file.baseFile.exists()) return null
         val bytes = file.readFully()
         val aes = cipher().apply {
@@ -58,7 +64,7 @@ class CredentialStore(context: Context) {
         return Credentials(requireNotNull(parseOrigin(plain.substringBefore('\n'))), plain.substringAfter('\n'))
     }
 
-    fun clear() {
+    override fun clear() {
         file.delete()
         keyStore().deleteEntry(alias)
     }

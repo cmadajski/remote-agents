@@ -2,7 +2,7 @@
 
 Private, single-user Android client and Fedora supervisor for Pi agents. **Scratch milestone, not for real repositories.** Agents live on the host; closing the phone doesn't cancel them. The daemon defaults to a deterministic mock and only listens on `127.0.0.1:8080`.
 
-**Phases 2K–2M:** a [fixture-only Compose dialog](docs/input-fixture.md#phase-2m--fixture-only-compose-dialog) asks once before showing a synthetic station name to scripted Pi. The client checks replay and expiry, and recovers a lost reply without resending. No live approvals, new daemon option or device test.
+**Phases 2K–2N:** a [fixture-only Compose dialog](docs/input-fixture.md#phase-2m--fixture-only-compose-dialog) asks before showing a synthetic station name to scripted Pi. [Offline stream tests](docs/input-fixture.md#phase-2n--offline-detail-stream) verify that gaps revoke the question and reconnects never resend a decision. No live approvals, new daemon option or device test.
 
 **Phase 2J:** the [offline recovery drill](docs/offline-copy.md) verifies a stopped synthetic fixture copy by restoring the registry, commits, checkpoints, receipts and SQLite history after losing the original. Not a production backup tool.
 
