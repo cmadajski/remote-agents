@@ -23,8 +23,11 @@ class PublicationStreamIntegrationTest {
     private fun confirms() = requests.filter { it.url.encodedPath.endsWith("/publication/confirm") }
     private fun reads() = requests.count { it.method == "GET" && it.url.encodedPath.endsWith("/publication") }
 
-    private fun review(holdAt: Int, loseReceipts: Boolean, test: suspend (RelayApi, PublicationStatus) -> Unit) {
-        fixtureBridge(Fixture.Publication, connection = connection, loseResponse = { request ->
+    private fun review(
+        holdAt: Int? = null, loseReceipts: Boolean, rejectFirstPush: Boolean = false,
+        test: suspend (RelayApi, PublicationStatus) -> Unit,
+    ) {
+        fixtureBridge(Fixture.Publication, connection = connection, rejectFirstPush = rejectFirstPush, loseResponse = { request ->
             requests.add(request)
             val confirm = request.url.encodedPath.endsWith("/publication/confirm")
             if (confirm && confirms().size == holdAt) {
@@ -195,6 +198,83 @@ class PublicationStreamIntegrationTest {
             assertEquals(listOf("/api/v1/agents", "$path/preview", "$path/preview", "$path/confirm",
                 "$path/preview", "$agent/messages", "$path/preview", "$path/confirm"),
                 requests.filter { it.method == "POST" }.map { it.url.encodedPath })
+            assertEquals(2, confirms().map { UUID.fromString(it.header("Idempotency-Key")) }.distinct().size)
+        }
+
+    @Test(timeout = 60_000) fun rejectedPushRequiresReviewOfRetainedTip() = rejectedPush(loseReceipts = false)
+
+    @Test(timeout = 60_000) fun lostRejectionAndDeliveryRepliesNeverRepeatGitActions() = rejectedPush(loseReceipts = true)
+
+    private fun rejectedPush(loseReceipts: Boolean) =
+        review(loseReceipts = loseReceipts, rejectFirstPush = true) { _, initial ->
+            val message = "Retain this greeting after rejection"
+            state.editPublication(message)
+            val first = preview(PublishAction.CommitAndPush)
+            val original = checkNotNull(first.preview)
+            assertEquals(initial.changes, original.changes)
+            assertTrue(original.outgoing.isEmpty())
+            assertNull(original.destination!!.expectedTip)
+            val before = reads()
+            state.confirmPublication(first)
+            val local = status()
+            assertEquals(before + 1, reads())
+            val rejected = checkNotNull(local.lastReceipt)
+            assertEquals(PublishAction.CommitAndPush.wire, rejected.action)
+            assertEquals(original.revision, rejected.revision)
+            assertEquals(original.destination, rejected.destination)
+            assertEquals("local_only", rejected.status)
+            val retained = rejected.localTip
+            assertNotEquals(initial.base, retained)
+            assertEquals(retained, local.localTip)
+            assertEquals("local_only", local.status)
+            assertNull(local.remoteTip)
+            assertTrue(local.changes.files.isEmpty())
+            assertEquals(setOf("keep_working", "push_existing"), local.actions.toSet())
+            assertNull(state.publication.request(PublishAction.Commit, true))
+            assertNull(state.publication.request(PublishAction.CommitAndPush, true))
+            staleTap(first)
+
+            // Even a push-only preview for this exact tip must be reviewed again after reconnect.
+            val abandoned = preview(PublishAction.Push)
+            background()
+            state.setForeground(true)
+            assertEquals(local, status())
+            val delivery = preview(PublishAction.Push)
+            val plan = checkNotNull(delivery.preview)
+            assertEquals(abandoned.preview, plan)
+            assertNotEquals(original.revision, plan.revision)
+            assertEquals(original.destination, plan.destination)
+            assertEquals(original.checkpoint, plan.checkpoint)
+            assertEquals(retained, plan.tip)
+            assertNull(plan.changes)
+            assertEquals("", plan.message)
+            val outgoing = plan.outgoing.single()
+            assertEquals(retained, outgoing.id)
+            assertEquals(initial.base, outgoing.parent)
+            assertEquals(message, outgoing.message)
+            assertEquals(initial.changes, outgoing.changes)
+            staleTap(first)
+            staleTap(abandoned)
+            assertEquals(1, confirms().size)
+
+            val beforePush = reads()
+            state.confirmPublication(delivery)
+            val delivered = status()
+            assertEquals(beforePush + 1, reads())
+            val receipt = checkNotNull(delivered.lastReceipt)
+            assertEquals(PublishAction.Push.wire, receipt.action)
+            assertEquals(plan.revision, receipt.revision)
+            assertEquals(plan.destination, receipt.destination)
+            assertEquals("pushed", receipt.status)
+            assertEquals("pushed", delivered.status)
+            assertEquals(retained, receipt.localTip)
+            assertEquals(retained, delivered.localTip)
+            assertEquals(retained, delivered.remoteTip)
+            assertEquals(listOf("keep_working"), delivered.actions)
+            staleTap(delivery)
+            val path = "/api/v1/agents/${initial.agentId}/publication"
+            assertEquals(listOf("/api/v1/agents", "$path/preview", "$path/confirm", "$path/preview",
+                "$path/preview", "$path/confirm"), requests.filter { it.method == "POST" }.map { it.url.encodedPath })
             assertEquals(2, confirms().map { UUID.fromString(it.header("Idempotency-Key")) }.distinct().size)
         }
 

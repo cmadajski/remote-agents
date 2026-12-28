@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileS
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { contract } from './publication-contract.ts';
+import { rejectFirstPush } from './publication-rejection.ts';
 import { ProjectRegistry } from '../src/projects.ts';
 import type { Proposal } from '../src/publication.ts';
 import { Store } from '../src/store.ts';
@@ -237,16 +238,12 @@ test('publication API: real local rejection, fresh read after unknown destinatio
   const agent = await f.turn();
   const { id } = agent;
   const ref = `refs/heads/relay/${id}`;
-  const { body } = await f.plan(agent, both);
+  const { body, view: initial } = await f.plan(agent, both);
   const key = randomUUID();
-  mkdirSync(join(f.destination, 'refs/heads/relay'));
-  const lock = join(f.destination, ref + '.lock');
-  writeFileSync(lock, 'fixture lock');
+  const rejection = rejectFirstPush(f.root, initial);
   const rejected = (await f.confirm(id, body, key)).json();
   contract('receipt', rejected);
-  assert.equal(rejected.status, 'local_only');
-  assert.equal(rejected.localTip, tip(f.repo, ref));
-  unlinkSync(lock);
+  rejection.inspect(rejected);
   assert.deepEqual((await f.confirm(id, body, key)).json(), rejected);
   assert.throws(() => tip(f.destination, ref));
   const before = await f.plan(agent, push);
@@ -266,8 +263,8 @@ test('publication API: real local rejection, fresh read after unknown destinatio
   assert.equal(view.outgoing[0].id, rejected.localTip);
   assert.equal(view.changes, null);
   assert.equal((await f.confirm(id, fresh, key)).json().code, 'key_conflict');
-  assert.equal((await f.confirm(id, fresh)).json().status, 'pushed');
-  assert.equal(tip(f.destination, ref), rejected.localTip);
+  rejection.inspect((await f.confirm(id, fresh)).json());
+  rejection.verify();
   assert.deepEqual((await f.confirm(id, body, key)).json(), rejected);
   assert.equal((await f.status(id)).json().status, 'pushed');
 });

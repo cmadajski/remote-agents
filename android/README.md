@@ -95,6 +95,10 @@ The [opt-in JVM test](../docs/input-fixture.md#phase-2o--scripted-pi-through-the
 
 Two [offline JVM checks](../docs/publication-demo.md#phase-2p--publication-through-the-detail-stream) run the app's launch, detail and publication state against the 2G mock. A simulated second client starts a follow-up that revokes an open preview. Status reads reconcile lost receipts; a late receipt cannot replace a newer review. Only `RELAY_PUBLICATION_E2E_NODE` is required. These tests use disposable local Git, not scripted Pi, a phone or an external remote.
 
+## Phase 2Q · Rejected push recovery
+
+After **Commit & push** returns `local_only`, check the local tip and destination status. The commit is retained. Review **Push existing to local fixture**, verify the outgoing commit and destination, and confirm separately. Reconnecting never submits it. The [offline tests](../docs/publication-demo.md#phase-2q--rejected-push-recovery) cover normal and lost replies, and verify that both repositories end at the original commit without another commit.
+
 ## Planned QR code pairing
 
 **Not implemented yet.** The goal is to pair once without typing a long token, then reconnect silently using Android Keystore.

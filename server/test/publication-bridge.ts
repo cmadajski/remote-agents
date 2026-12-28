@@ -10,12 +10,15 @@ import { uuid } from '../src/domain.ts';
 import { codingPublication } from './coding-publication.ts';
 import { inputScript } from './input-script.ts';
 import { fixtureStreams } from './fixture-streams.ts';
+import { rejectFirstPush } from './publication-rejection.ts';
 
 process.umask(0o077);
 const root = mkdtempSync(join(tmpdir(), 'relay-publication-jvm-'));
 let app: Awaited<ReturnType<typeof createServer>> | undefined;
 let input: Awaited<ReturnType<typeof inputScript>> | undefined;
 let streams: ReturnType<typeof fixtureStreams> | undefined;
+const reject = process.argv[2] === '--reject-first-push';
+let rejection: ReturnType<typeof rejectFirstPush> | undefined;
 let sequence = 0;
 try {
   for await (const line of createInterface({ input: process.stdin })) {
@@ -23,6 +26,7 @@ try {
       if (!uuid.test(line)) throw new Error('Test handshake required.');
       const pi = process.env.RELAY_CODING_E2E_PI;
       const station = process.env.RELAY_INPUT_E2E_PI;
+      if (reject && (pi !== undefined || station !== undefined)) throw new Error('Rejection requires the standalone Git mock.');
       if (pi !== undefined && station !== undefined) throw new Error('Choose one scripted fixture.');
       if (station !== undefined) input = await inputScript(root, station);
       const script = pi === undefined ? input?.script : codingPublication(root, pi).coding;
@@ -56,8 +60,14 @@ try {
     const result = await app.inject({ method, url: path, payload,
       headers: { authorization: auth, ...(key ? { 'idempotency-key': key } : {}),
         ...(runId ? { 'x-relay-run-id': runId } : {}), ...(payload ? { 'content-type': 'application/json' } : {}) } });
+    if (reject && method === 'POST' && result.statusCode === 200) {
+      if (!rejection && path.endsWith('/publication/preview')) rejection = rejectFirstPush(root, result.json());
+      if (rejection && path === rejection.confirmPath) rejection.inspect(result.json());
+    }
     reply(result.statusCode, result.payload);
   }
+  if (reject && !rejection) throw new Error('Missing rejection preview.');
+  rejection?.verify();
 } finally {
   try {
     streams?.shutdown();

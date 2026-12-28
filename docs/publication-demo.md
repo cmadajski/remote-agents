@@ -18,19 +18,35 @@ The [API tests](../server/test/publication-api.test.ts) also cover auth, cancell
 
 ## Phase 2P — publication through the detail stream
 
-Run the [two publication stream tests](../android/app/src/test/java/dev/relay/app/PublicationStreamIntegrationTest.kt) from the repository root with the same prerequisites as 2G:
+Run the [publication stream tests](../android/app/src/test/java/dev/relay/app/PublicationStreamIntegrationTest.kt) from the repository root with the same prerequisites as 2G:
 
 ```bash
 (cd android && RELAY_PUBLICATION_E2E_NODE="$(command -v node)" \
   ./gradlew --offline :app:testDebugUnitTest --tests dev.relay.app.PublicationStreamIntegrationTest --rerun)
 ```
 
-Check `android/app/build/test-results/testDebugUnitTest/TEST-dev.relay.app.PublicationStreamIntegrationTest.xml` for **two executed, zero skipped**. Each test runs `RelayState` from catalog and launch through settled detail and local Git review. Only the [injected WebSocket transport](../server/test/fixture-streams.ts) and [HTTP pipe](../android/app/src/test/java/dev/relay/app/FixtureBridge.kt) are shared with 2O. Each host is a fresh `publication_fixture` mock with its own credential, registry and local bare destination. No Pi or station decisions.
+Check `android/app/build/test-results/testDebugUnitTest/TEST-dev.relay.app.PublicationStreamIntegrationTest.xml` for **four executed, zero skipped** (two 2P scenarios below and two [2Q rejection scenarios](#phase-2q--rejected-push-recovery)). Each test runs `RelayState` from catalog and launch through settled detail and local Git review. Only the [injected WebSocket transport](../server/test/fixture-streams.ts) and [HTTP pipe](../android/app/src/test/java/dev/relay/app/FixtureBridge.kt) are shared with 2O. Each host is a fresh `publication_fixture` mock with its own credential, registry and local bare destination. No Pi or station decisions.
 
 - Background and reopen a commit preview. An old tap cannot confirm even an identical new preview. Lose the successful commit reply; a status GET recovers the receipt and local tip. While a **Push existing** preview is open, simulate a second client by sending a follow-up directly through the test harness. Its streamed settlement must leave the old review stale, even after reconnect. Explicitly refresh, inspect the first outgoing commit and the new changes, then confirm **Commit & push**. Drop that reply while backgrounded. Foreground return checks status, matching the receipt revision and destination, and verifies equal local and destination tips. Only the two intended confirmations were sent, with distinct keys.
 - Hold a successful commit response until another turn settles. The old receipt must not restore the previous review. A fresh status and preview show the retained commit in outgoing history, without another confirmation or a push.
 
 These tests use real Git on disposable data and real Fastify-injected frames, not a network connection or Compose device interaction. The bridge removes its own temporary root after shutdown. No service, schema, installation or rollback changes.
+
+## Phase 2Q — rejected push recovery
+
+Run the four JVM checks above. To exercise the shared rejection fixture separately without Android:
+
+```sh
+(cd server && node --test --test-name-pattern='real local rejection' test/publication-api.test.ts)
+```
+
+The [test helper](../server/test/publication-rejection.ts) creates an exclusive lock for the new `relay/<agent UUID>` ref **only in the disposable destination**, after the initial preview. Git's real `receive-pack` receives the commit object but cannot update the ref. The test verifies that distinction and removes only its own lock. Do not remove locks from an actual repository. This fault is available only in the standalone mock's test harness, not via the service, app or HTTP requests.
+
+1. Confirm **Commit & push**. The receipt and fresh status say `local_only`; the local tip advanced once, the destination branch is absent and no changes remain to commit. There is no automatic retry.
+2. Preview **Push existing**, background and reconnect. The old confirmation is unusable even for an identical revision. Review the sole outgoing commit, parent, message, changes, checkpoint and destination again. A new explicit confirmation uses a different key and does not create another commit.
+3. Check fresh `pushed` status. The harness independently reads both Git repositories: both agent refs equal the retained tip, its parent is the seed and both `main` refs are unchanged. Repeat with both successful HTTP replies discarded. Exactly two confirmations are sent in each scenario.
+
+The bridge removes the test root on exit. No Pi, real project, external Git transport, device or service change.
 
 ## Optional operator walkthrough
 

@@ -133,13 +133,15 @@ private class FixturePipe(
 // One isolated server per test. Relay requests go to Fastify over pipes, not a listener.
 internal fun fixtureBridge(
     fixture: Fixture, loseResponse: (Request) -> Boolean = { false }, connection: FixtureConnection = FixtureConnection(),
-    check: suspend (RelayApi) -> Unit,
+    rejectFirstPush: Boolean = false, check: suspend (RelayApi) -> Unit,
 ) {
+    require(!rejectFirstPush || fixture == Fixture.Publication)
     val node = executable("RELAY_PUBLICATION_E2E_NODE")
     val pi = fixture.piVariable?.let(::executable)
     val server = File("../../server").canonicalFile
     require(File(server, "test/publication-bridge.ts").isFile)
     val process = ProcessBuilder(node, "test/publication-bridge.ts").directory(server).apply {
+        if (rejectFirstPush) command().add("--reject-first-push")
         environment().clear()
         environment()["PATH"] = "/usr/bin"
         if (pi != null) environment()[fixture.piVariable!!] = pi

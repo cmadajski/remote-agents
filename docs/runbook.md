@@ -30,7 +30,7 @@ For [Phase 2N](input-fixture.md#phase-2n--offline-detail-stream), `(cd android &
 
 For [Phase 2O](input-fixture.md#phase-2o--scripted-pi-through-the-detail-stream), run `InputStreamIntegrationTest` with the same absolute Node and Pi opt-ins as 2L. Verify one executed, zero skipped. It carries Fastify-injected WebSocket frames and REST over pipes. No Relay listener or phone setup; only the temporary scripted model listens on loopback.
 
-For [Phase 2P](publication-demo.md#phase-2p--publication-through-the-detail-stream), run `PublicationStreamIntegrationTest` with only the absolute Node path opt-in from 2G. Verify two executed, zero skipped. The tests drop or delay replies from the disposable local Git mock. No Pi, device, listener or external remote.
+For [Phase 2P](publication-demo.md#phase-2p--publication-through-the-detail-stream) and [2Q](publication-demo.md#phase-2q--rejected-push-recovery), run `PublicationStreamIntegrationTest` with only the absolute Node path opt-in from 2G. Verify four executed, zero skipped. The tests drop or delay replies and exercise real Git rejection against a disposable bare destination. A retained local commit requires fresh push-only review, not another commit. No Pi, device, listener or external remote.
 
 ## Local exercise
 
