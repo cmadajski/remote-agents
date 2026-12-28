@@ -131,18 +131,18 @@ private fun Summary(project: String, page: ChangePage) {
 }
 
 @Composable
-private fun Code(value: String, color: Color = Muted) {
+internal fun Code(value: String, color: Color = Muted) {
     Text(value, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace, color = color)
 }
 
 @Composable
-private fun Counts(added: Int, deleted: Int) {
+internal fun Counts(added: Int, deleted: Int) {
     Code("+$added  ", Healthy)
     Code("−$deleted", MaterialTheme.colorScheme.error)
 }
 
 @Composable
-private fun FileRow(file: FileChange, initiallyOpen: Boolean) {
+internal fun FileRow(file: FileChange, initiallyOpen: Boolean) {
     var expanded by rememberSaveable { mutableStateOf(initiallyOpen) }
     val flags = listOfNotNull(file.kind, if (file.binary) "binary" else null,
         if (file.truncated) "truncated" else null).joinToString(" · ")

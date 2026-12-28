@@ -14,6 +14,8 @@ For [Phase 2E](review-demo.md), use `(cd server && node --test test/review*.test
 
 For [Phase 2F](publication.md), `(cd server && node --test test/publication.test.ts)` exercises verified commits, rejected pushes and explicit retry with real Git, synthetic bundles and **only temporary local bare destinations**. Included in `npm test`. No daemon, network transport, credential, Podman or GitHub access. Never substitute a user repo or reuse a 2E review receipt.
 
+For [Phase 2G](publication-demo.md), `(cd server && node --test test/publication-api.test.ts)` exercises the authenticated publication fixture. The [offline JVM integration](publication-demo.md#reproduce-without-a-listener-or-device) runs Android client requests through Fastify and disposable local Git without a listener. `npm run publication-demo` is a separate opt-in mock only. Use a **fresh private test root**; never point a service or the 2E mock at its state. Inspect uncertain results, never automatically replay.
+
 ## Local exercise
 
 With the mock running, use a second private Bash terminal with `curl`, `uuidgen` and `jq`. Keep shell tracing off. Read the Relay token interactively; do not put it on a command line or in a URL.

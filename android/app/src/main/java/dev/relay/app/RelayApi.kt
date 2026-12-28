@@ -18,10 +18,12 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.BufferedSink
 import okio.ByteString
 
 private val originPattern = Regex("""https://(?:[a-zA-Z0-9.-]+|\[[a-fA-F0-9:.]+])(?::[0-9]{1,5})?/?""", RegexOption.IGNORE_CASE)
@@ -71,6 +73,7 @@ internal val transport = OkHttpClient.Builder()
 
 private const val MAX_RESPONSE = 4L * 1024 * 1024
 private const val MAX_FRAME = 512 * 1024
+private const val MAX_PUBLICATION = 512L * 1024
 private val jsonType = "application/json; charset=utf-8".toMediaType()
 
 class RelayApi internal constructor(private val credentials: Credentials, private val client: () -> OkHttpClient) {
@@ -95,18 +98,22 @@ class RelayApi internal constructor(private val credentials: Credentials, privat
     private fun post(url: HttpUrl, body: String, key: UUID) = request(url)
         .header("Idempotency-Key", key.toString()).post(body.toRequestBody(jsonType)).build()
 
-    private suspend inline fun <reified T> execute(request: Request): T = withContext(Dispatchers.IO) {
+    private suspend inline fun <reified T> execute(
+        request: Request, publication: Boolean = false, crossinline validate: (T) -> Unit = {},
+    ): T = withContext(Dispatchers.IO) {
         client().newCall(request).execute().use { response ->
             val body = response.body ?: throw IOException()
             val source = body.source()
-            if (source.request(MAX_RESPONSE + 1)) throw IOException()
-            val text = source.readUtf8()
+            val limit = if (publication) MAX_PUBLICATION else MAX_RESPONSE
+            if (source.request(limit + 1)) throw IOException()
+            val text = if (publication) source.readByteArray().decodeToString(throwOnInvalidSequence = true) else source.readUtf8()
             if (!response.isSuccessful) {
                 val problem = runCatching { wire.decodeFromString<Problem>(text) }.getOrNull()
-                val message = problem?.message?.replace(credentials.token, "[redacted]")?.take(240)
+                val message = if (publication) "Local Git fixture request rejected"
+                    else problem?.message?.replace(credentials.token, "[redacted]")?.take(240)
                 throw HttpFailure(response.code, message ?: "Request rejected", problem?.code)
             }
-            wire.decodeFromString<T>(text)
+            wire.decodeFromString<T>(text).also(validate)
         }
     }
 
@@ -116,7 +123,12 @@ class RelayApi internal constructor(private val credentials: Credentials, privat
 
     suspend fun projects() = execute<Projects>(request(route("projects")).build()).projects
         .mapNotNull { project ->
-            if (project.id == REVIEW_PROJECT) {
+            if (project.id == PUBLICATION_PROJECT) {
+                val environment = project.environments.singleOrNull { it.id == PUBLICATION_ENVIRONMENT }
+                    ?: return@mapNotNull null
+                project.copy(name = PUBLICATION_NAME, executionProfileIds = listOf(PUBLICATION_PROFILE),
+                    environments = listOf(environment)).takeIf { PUBLICATION_PROFILE in project.executionProfileIds }
+            } else if (project.id == REVIEW_PROJECT) {
                 val profiles = project.executionProfileIds.filter { it in demoProfiles }
                 val environments = project.environments.filter { it.id in demoEnvironments }
                 project.copy(executionProfileIds = profiles, environments = environments)
@@ -191,6 +203,44 @@ class RelayApi internal constructor(private val credentials: Credentials, privat
         require(receipt.agentId == id && receipt.runId == body.runId && receipt.revision == body.revision &&
             receipt.decision == body.decision && receipt.commitMessage == body.commitMessage)
         return receipt
+    }
+
+    private fun publicationRoute(id: String): HttpUrl {
+        require(publicationUuid.matches(id))
+        return agentRoute(id, "publication")
+    }
+
+    // Even HTTP follow-ups such as 503 + Retry-After: 0 must not repeat a POST.
+    private fun publicationPost(id: String, operation: String, json: String, key: UUID? = null): Request {
+        val url = publicationRoute(id).newBuilder().addPathSegment(operation).build()
+        val builder = request(url)
+        if (key != null) builder.header("Idempotency-Key", key.toString())
+        return builder.post(object : RequestBody() {
+            private val bytes = json.toByteArray()
+            override fun contentType() = jsonType
+            override fun contentLength() = bytes.size.toLong()
+            override fun isOneShot() = true
+            override fun writeTo(sink: BufferedSink) { sink.write(bytes) }
+        }).build()
+    }
+
+    suspend fun publication(id: String): PublicationStatus =
+        execute(request(publicationRoute(id)).build(), publication = true) { it.validate(id) }
+
+    suspend fun previewPublication(id: String, request: PublicationRequest): PublicationPreview {
+        require(request.valid())
+        val post = publicationPost(id, "preview", wire.encodeToString(request))
+        return execute(post, publication = true) { it.validate(id, request) }
+    }
+
+    suspend fun confirmPublication(id: String, submission: Submission<PublicationConfirmation>): PublicationReceipt {
+        val body = submission.body
+        require(body.valid())
+        val post = publicationPost(id, "confirm", wire.encodeToString(body), submission.key)
+        return execute(post, publication = true) {
+            it.validate(id)
+            require(it.runId == body.runId && it.action == body.action && it.revision == body.revision)
+        }
     }
 
     suspend fun cancel(id: String, confirmedRun: String): Agent {

@@ -1,6 +1,6 @@
 # Phase 2F — reviewed commits and local bare pushes
 
-**Disposable synthetic repositories only.** This is a synchronous trusted-host library and test, not a daemon feature. It uses real Git objects, ref updates and a local `receive-pack`. There is no GitHub integration, new listener, credential, Android publishing control, Pi tool or general-purpose push command. `scratch` and the [2E review demo](review-demo.md) cannot reach this code. A 2E approval is **not** an authorization here.
+**Disposable synthetic repositories only.** This synchronous trusted-host library uses real Git objects, ref updates and a local `receive-pack`. Only the separate [2G publication fixture](publication-demo.md) connects Android to a fixed example using this library. There is no GitHub integration, Git credential, normal daemon route, Pi tool or general-purpose push command. `scratch` and the [2E review demo](review-demo.md) cannot reach this code. A 2E approval is **not** an authorization here.
 
 ## Reproduce
 
@@ -51,4 +51,4 @@ Use [ProjectRegistry](../server/src/projects.ts) as exercised by the tests. Only
 
 ## Remaining gates
 
-Assumes trusted, private, quiescent host metadata and a single cooperating writer per agent branch, including its destination. This is not a defense against a hostile same-UID process, concurrent external ref writers, filesystem races or a real hosting service. Before connecting a client, design authenticated action-specific confirmations and delivery status against **real verified review inputs**, not mock receipts. Before any external publication, separately agree a scoped publishing identity, destination and branch protection, secret/CI policy, transport identity checks, persistent storage, restore and outage reconciliation. Keep service and runner egress closed. A GitHub trial requires separate operator approval and a disposable target. See [ADR 0002](adr/0002-sandbox-recovery-and-git.md).
+Assumes trusted, private, quiescent host metadata and a single cooperating writer per agent branch, including its destination. This is not a defense against a hostile same-UID process, concurrent external ref writers, filesystem races or a real hosting service. Use only [authenticated action-specific confirmations](api.md#local-git-publication-fixture) and fresh delivery status against verified fixture inputs, not mock receipts. Before any external publication, separately agree a scoped publishing identity, destination and branch protection, secret/CI policy, transport identity checks, persistent storage, restore and outage reconciliation. Keep service and runner egress closed. A GitHub trial requires separate operator approval and a disposable target. See [ADR 0002](adr/0002-sandbox-recovery-and-git.md).

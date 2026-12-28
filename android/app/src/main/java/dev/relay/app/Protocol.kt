@@ -12,7 +12,8 @@ internal val wire = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 @Serializable
 data class Health(val version: Int, val adapter: String, val capabilities: List<String> = emptyList()) {
     val label get() = if (adapter == "mock") "Mock · test only" else "Pi · fixture tool only"
-    val reviewFixture get() = adapter == "mock" && "review_fixture" in capabilities
+    val reviewFixture get() = adapter == "mock" && "review_fixture" in capabilities && "publication_fixture" !in capabilities
+    val publicationFixture get() = adapter == "mock" && "publication_fixture" in capabilities && "review_fixture" !in capabilities
 }
 
 internal const val REVIEW_PROJECT = "review-demo"
@@ -94,9 +95,12 @@ data class Launch(
     // Older v1 scratch hosts reject extra properties, even when null.
     @EncodeDefault(EncodeDefault.Mode.NEVER) val environmentId: String? = null,
 ) {
-    internal fun validScope() = if (projectId == REVIEW_PROJECT) {
-        executionProfileId in demoProfiles && environmentId in demoEnvironments
-    } else executionProfileId == "scratch" && environmentId == null
+    internal fun validScope() = when (projectId) {
+        REVIEW_PROJECT -> executionProfileId in demoProfiles && environmentId in demoEnvironments
+        PUBLICATION_PROJECT -> executionProfileId == PUBLICATION_PROFILE &&
+            environmentId == PUBLICATION_ENVIRONMENT && modelId == PUBLICATION_MODEL
+        else -> executionProfileId == "scratch" && environmentId == null
+    }
 }
 
 @Serializable data class CheckpointStatus(val status: String, val id: String?, val timestamp: String?)

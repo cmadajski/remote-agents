@@ -91,9 +91,12 @@ fun Prompt(label: String, value: String, enabled: Boolean, change: (String) -> U
     )
 }
 
-internal fun Launch.chooseProject(id: String) = if (projectId == id) this else copy(
-    projectId = id, executionProfileId = if (id == REVIEW_PROJECT) "" else "scratch", environmentId = null,
-)
+internal fun Launch.chooseProject(id: String) = when (id) {
+    projectId -> this
+    PUBLICATION_PROJECT -> copy(projectId = id, executionProfileId = PUBLICATION_PROFILE,
+        environmentId = PUBLICATION_ENVIRONMENT, modelId = PUBLICATION_MODEL)
+    else -> copy(projectId = id, executionProfileId = if (id == REVIEW_PROJECT) "" else "scratch", environmentId = null)
+}
 
 internal fun profileLabel(id: String) = when (id) {
     "demo-read" -> "Demo read · no edits"
@@ -129,12 +132,17 @@ fun NewAgent(
             Selector("Profile", demo.executionProfileIds.map { it to profileLabel(it) }, draft.executionProfileId, !busy) {
                 edit(draft.copy(executionProfileId = it))
             }
-        } else if (draft.projectId == REVIEW_PROJECT) {
+        } else if (draft.projectId == PUBLICATION_PROJECT && projects.any { it.id == PUBLICATION_PROJECT }) {
+            Caption(PUBLICATION_NOTICE, color = Attention)
+            Caption("Fixed greeting edits · $PUBLICATION_ENVIRONMENT · $PUBLICATION_PROFILE")
+            Caption("The prompt is saved, not run. The first turn edits a greeting, adds a visits file and removes an old sample.")
+        } else if (draft.projectId == REVIEW_PROJECT || draft.projectId == PUBLICATION_PROJECT) {
             Caption("Demo unavailable. Choose another project.", color = Attention)
         } else {
             Caption("Throwaway scratch. No writable project workspace.")
         }
-        Selector("Model", dashboard.models.map { it.id to it.name }, draft.modelId, !busy) {
+        val models = dashboard.models.filter { draft.projectId != PUBLICATION_PROJECT || it.id == PUBLICATION_MODEL }
+        Selector("Model", models.map { it.id to it.name }, draft.modelId, !busy) {
             edit(draft.copy(modelId = it))
         }
         Prompt("Prompt", draft.prompt, !busy, { edit(draft.copy(prompt = it)) }, minLines = 4)

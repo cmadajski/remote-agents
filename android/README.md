@@ -1,6 +1,6 @@
 # Relay for Android · Scratch and synthetic review
 
-Standalone Kotlin / Compose client for a single private Relay v1 host. The host owns the agents. This app provides **Agents**, **New agent**, **Agent detail**, **Settings** and an opt-in **Review changes** screen for mock data. There is no embedded VPN, provider integration, shell, writable workspace or background service.
+Standalone Kotlin / Compose client for a single private Relay v1 host. The host owns the agents. This app provides **Agents**, **New agent**, **Agent detail**, **Settings** and separate opt-in **Review changes** and **Review local Git** screens for synthetic projects. There is no embedded VPN, provider integration, shell, writable workspace or background service.
 
 ## Build
 
@@ -55,7 +55,13 @@ Only an authenticated mock advertising `review_fixture` offers **Greetings · re
 
 After successful settlement, open **Review changes** from detail. Check the agent branch, base, tip, simulated tests, checkpoint and excluded paths. Expand the ID row or individual files. Load the remaining pages, inspect the changes and edit the proposed message. **Approve** requires a nonblank proposal, every page loaded and the host's approval checks. **Reject**, **Request changes** and **Keep working** also require confirmation. Each records a single decision for that revision, retains work and sends no prompt. Back returns to the same detail and draft. Send a follow-up separately to get a new review.
 
-Rotation and same-revision refresh preserve the proposal, loaded files and any ambiguous request key within the open agent. After disconnect, retry the connection and check the receipt. A changed run or revision invalidates the draft and confirmation. A conflict requires an explicit refresh and inspection, never automatic resubmission. No local disk cache of reviews. **Commit Only** and **Commit & Push** are future actions requiring separate confirmation, not meanings of Approve. See [ADR 0002](../docs/adr/0002-sandbox-recovery-and-git.md).
+Rotation and same-revision refresh preserve the proposal, loaded files and any ambiguous request key within the open agent. After disconnect, retry the connection and check the receipt. A changed run or revision invalidates the draft and confirmation. A conflict requires an explicit refresh and inspection, never automatic resubmission. No local disk cache of reviews. **Commit only** and **Commit & push** are separate actions in a different fixture, not meanings of Approve. See [ADR 0002](../docs/adr/0002-sandbox-recovery-and-git.md).
+
+## Phase 2G · Review local Git
+
+Only the separate `mock` advertising `publication_fixture` offers **Greetings · local Git demo**. The host makes fixed synthetic edits and real checkpoints. No model, project tests or external push. After successful settlement and replay, open **Review local Git**. Inspect the branch, full tips, checkpoint and expandable changes. Edit the proposal, preview one action, inspect every outgoing commit and destination if pushing, then explicitly confirm. All Git effects are in disposable repositories on the test host. Back preserves the agent's follow-up draft.
+
+A receipt is historical. Only a fresh status read can establish delivery. Disconnect, changed scope or a new run invalidates the preview. The app checks status after confirmation, on reconnect or after an ambiguous failure; it never replays a confirmation automatically. If a matching receipt is absent, an explicit identical retry after a new preview can reuse the in-memory request key. After rejection, use **Push existing to local fixture** with fresh confirmation, not another commit. On uncertainty see the [walkthrough and offline Kotlin-to-Git test](../docs/publication-demo.md). Publication responses have a separate 512 KiB cap. No device or listener is needed for that test.
 
 ## Planned QR code pairing
 

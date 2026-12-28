@@ -4,12 +4,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -82,6 +84,71 @@ class ScreensTest {
         compose.onNodeWithText("Approve").performClick()
         compose.onNodeWithText("Record decision").performClick()
         compose.runOnIdle { assertEquals(ReviewRequest("r", first.revision, "approve", "Demo proposal"), submitted) }
+    }
+
+    @Test fun localGitShowsOutgoingAndNewChangesAndDropsOfflineConfirmation() {
+        val id = "11111111-1111-4111-8111-111111111111"
+        val run = "22222222-2222-4222-8222-222222222222"
+        val demo = agent.copy(id = id, runId = run, state = RunState.succeeded, projectId = PUBLICATION_PROJECT,
+            executionProfileId = PUBLICATION_PROFILE, environmentId = PUBLICATION_ENVIRONMENT, modelId = PUBLICATION_MODEL)
+        val mock = dashboard.copy(health = Health(1, "mock", listOf("publication_fixture")))
+        val file = FileChange("new.txt", "modified", "100644", "100644", 1, 1, false, false, "-old\n+new")
+        val changes = PublicationDelta(listOf(file), 1, 1, emptyList())
+        val status = PublicationStatus(id, run, demo.projectId, true, "a".repeat(40), "relay/$id", "b".repeat(40), null,
+            "local_only", "0003-${"c".repeat(64)}", now, "not_run", listOf("commit_and_push"), "Suggested", changes, null)
+        val old = OutgoingCommit(status.localTip, status.base, "d".repeat(40), "Earlier commit", now,
+            changes.copy(files = listOf(file.copy(path = "earlier.txt"))))
+        val revision = "e".repeat(64)
+        val destination = PublicationDestination("33333333-3333-4333-8333-333333333333", status.branch, null)
+        val publication = mutableStateOf<PublicationState?>(null)
+        val online = mutableStateOf(true)
+        var submitted: PublicationConfirmation? = null
+        compose.setContent {
+            RelayTheme {
+                val state = publication.value
+                if (state == null) {
+                    Detail(Timeline(demo, settledRun = run), mock, true, "Live", "More", false, false, null,
+                        {}, {}, {}, {}, {}, {}, { publication.value = PublicationState().checked(demo, status) })
+                } else {
+                    Publication(state, online.value, "Live", false, { publication.value = state.copy(message = it, preview = null) },
+                        { action ->
+                            val request = state.request(action, true)!!
+                            val view = PublicationPreview(id, run, demo.projectId, true, status.base, status.branch,
+                                status.localTip, status.checkpoint, now, "not_run", revision, request.action, request.message,
+                                destination, listOf(old), changes)
+                            publication.value = state.reviewed(request, view)
+                        }, { submitted = state.submission(it, online.value)?.body }, {}, {})
+                }
+            }
+        }
+        compose.onNodeWithText("Review local Git").performScrollTo().performClick()
+        val list = compose.onNode(hasScrollToIndexAction())
+        list.performScrollToNode(hasSetTextAction())
+        compose.onNode(hasSetTextAction()).performTextReplacement("Edited")
+        fun click(label: String) {
+            list.performScrollToNode(hasText(label))
+            compose.onNodeWithText(label).performScrollTo().performClick()
+        }
+        val preview = "Preview · Commit & push to local fixture"
+        val confirm = "Confirm · Commit & push to local fixture"
+        click(preview)
+        list.performScrollToNode(hasText("Earlier commit"))
+        click("earlier.txt")
+        list.performScrollToNode(hasText("Edited"))
+        click("new.txt")
+        click(confirm)
+        compose.onNodeWithText("Confirm action").assertIsEnabled()
+        compose.runOnIdle { online.value = false; publication.value = publication.value!!.invalidate() }
+        compose.onNodeWithText("Confirm action").assertDoesNotExist()
+        compose.runOnIdle {
+            assertNull(submitted)
+            online.value = true
+            publication.value = publication.value!!.checked(demo, status)
+        }
+        click(preview)
+        click(confirm)
+        compose.onNodeWithText("Confirm action").performClick()
+        compose.runOnIdle { assertEquals(PublicationConfirmation(run, "commit_and_push", "Edited", revision), submitted) }
     }
 
     @Test fun stopNeedsConfirmationAndFollowUpWaitsForSettlement() {

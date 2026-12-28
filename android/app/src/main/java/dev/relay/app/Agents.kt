@@ -73,6 +73,7 @@ fun Detail(
     history: Timeline, dashboard: Dashboard, online: Boolean, connection: String, reply: String,
     busy: Boolean, retry: Boolean, error: String?, edit: (String) -> Unit, send: () -> Unit,
     stop: (String) -> Unit, refresh: () -> Unit, back: () -> Unit, review: () -> Unit,
+    publication: () -> Unit = {},
 ) {
     val agent = history.agent
     var confirming by remember(agent.runId, agent.state.canStop) { mutableStateOf(false) }
@@ -120,7 +121,17 @@ fun Detail(
                         }
                     }
                 }
+                if (agent.projectId == PUBLICATION_PROJECT) {
+                    Caption(PUBLICATION_NOTICE, color = Attention)
+                    if (history.canPublish(dashboard.health)) {
+                        OutlinedButton(onClick = publication, enabled = online && !busy, modifier = Modifier.fillMaxWidth()) {
+                            Text("Review local Git")
+                        }
+                    }
+                }
                 when {
+                    agent.projectId == PUBLICATION_PROJECT && !agent.publicationFixture(dashboard.health) ->
+                        Caption("Local Git demo unavailable.", color = Attention)
                     history.canFollowUp -> {
                         HorizontalDivider()
                         Prompt("Follow-up", reply, !busy, edit, minLines = 1)

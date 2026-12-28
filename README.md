@@ -2,11 +2,11 @@
 
 Private, single-user Android client and Fedora supervisor for Pi agents. **Scratch milestone, not for real repositories.** Agents live on the host; closing the phone doesn't cancel them. The daemon defaults to a deterministic mock and only listens on `127.0.0.1:8080`.
 
-**Phase 2F:** the [host-side Git proof](docs/publication.md) creates reviewed commits and pushes only to disposable **local bare repositories**. It checks every outgoing change and retries rejected pushes with the original commit, on fresh confirmation. No GitHub, real project access, daemon or Android publishing.
+**Phase 2G:** the [local Git demo](docs/publication-demo.md) connects Android review to verified synthetic workspaces and the [trusted Git publisher](docs/publication.md). Preview and explicitly confirm a commit or push to a disposable **local bare repository**. A JVM test exercises the Kotlin client through Fastify and real Git without a listener or phone. Separate `npm run publication-demo` mock only; no real projects, GitHub or deployment.
 
 The [Phase 2E synthetic review walkthrough](docs/review-demo.md) pairs a separate `npm run review-demo` mock with native Android project, environment and profile selection, paginated diffs, simulated test and checkpoint status, an editable proposal and revision-bound decisions. Those receipts cannot publish anything. `npm start` and Pi still offer only `scratch`. Back up existing state before [SQLite schema upgrades](docs/runbook.md#recovery-and-rollback).
 
-The separate [scoped coding proof](docs/coding-tools.md) passed scripted Pi RPC tests in real rootless Podman on [synthetic Git workspaces](docs/project-workspaces.md) with [verified recovery points](docs/recovery.md). This was a developer-account test, not a service deployment or a data source for the review mock. See the [session handoff](PHASE-2-HANDOFF.md) and [workspace, recovery and Git design](docs/adr/0002-sandbox-recovery-and-git.md) for the planned explicit commit and push workflow.
+The separate [scoped coding proof](docs/coding-tools.md) passed scripted Pi RPC tests in real rootless Podman on [synthetic Git workspaces](docs/project-workspaces.md) with [verified recovery points](docs/recovery.md). This was a developer-account test, not a service deployment or a data source for the review mock. See the [session handoff](PHASE-2-HANDOFF.md) and [workspace, recovery and Git design](docs/adr/0002-sandbox-recovery-and-git.md) for the remaining integration and deployment boundaries.
 
 ## Local quickstart
 
