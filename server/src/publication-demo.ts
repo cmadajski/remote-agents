@@ -5,13 +5,23 @@ import { Worker } from 'node:worker_threads';
 import { digest, publicationProject } from './config.ts';
 import { ApiError, type Agent, type Launch } from './domain.ts';
 import type { Confirmation, Proposal } from './publication.ts';
-import type { Worker as Run } from './rpc.ts';
+import type { Job, Worker as Run } from './rpc.ts';
+import type { ProjectRegistry } from './projects.ts';
+import { bounded, failureCode, perform } from './publication-actions.ts';
 import type { Store } from './store.ts';
+
+// No CLI flag or environment switch. Only a test that supplies a registry
+// and a scripted run implementation in process can expose this second catalog.
+export type ScriptedCoding = { registry: ProjectRegistry; run: (job: Job, runId: string) => ReturnType<Run> };
+export const codingProject = {
+  id: 'coding-demo', name: 'Answer · scripted Pi test', executionProfileIds: ['scripted-edit'],
+  environments: [{ id: 'python-double', name: 'Python · simulated tests' }],
+};
 
 type Binding = { agentId: string; runId: string };
 export type Task = Binding & (
   | { kind: 'turn'; first: boolean; cancelled: Int32Array }
-  | { kind: 'status' }
+  | { kind: 'status'; failed: boolean }
   | { kind: 'preview'; proposal: Proposal }
   | { kind: 'confirm'; confirmation: Confirmation; key: string; lookupOnly: boolean }
 );
@@ -27,18 +37,18 @@ function failure(code: string) {
   }
 }
 
-function accepts(spec: Launch | Agent) {
-  return spec.projectId === publicationProject.id && spec.executionProfileId === 'fixture-edit' &&
-    spec.environmentId === 'local-git' && spec.modelId === 'mock/fixture';
-}
-
 function fingerprint(agentId: string, runId: string, action: string, message: string, revision: string) {
   return digest(JSON.stringify(['publication', agentId, runId, action, message, revision])).toString('hex');
 }
 
 export type PublicationDemo = Awaited<ReturnType<typeof openPublicationDemo>>;
-export async function openPublicationDemo(root: string, store: Store, delay = 600) {
-  const worker = new Worker(new URL('./publication-worker.ts', import.meta.url), {
+export async function openPublicationDemo(root: string, store: Store, delay = 600, coding?: ScriptedCoding) {
+  const project = coding ? codingProject : publicationProject;
+  function accepts(spec: Launch | Agent) {
+    return spec.projectId === project.id && spec.executionProfileId === project.executionProfileIds[0] &&
+      spec.environmentId === project.environments[0]!.id && spec.modelId === 'mock/fixture';
+  }
+  const worker = coding ? null : new Worker(new URL('./publication-worker.ts', import.meta.url), {
     workerData: { root, fresh: store.list(1, 0).length === 0 },
     env: { PATH: '/usr/bin', LC_ALL: 'C' }, execArgv: [],
   });
@@ -54,9 +64,9 @@ export async function openPublicationDemo(root: string, store: Store, delay = 60
     for (const call of pending.values()) call.reject(failure('inspection_required'));
     pending.clear();
   }
-  worker.on('error', stop);
-  worker.on('exit', stop);
-  worker.on('message', message => {
+  worker?.on('error', stop);
+  worker?.on('exit', stop);
+  worker?.on('message', message => {
     if (message.ready) return ready.resolve();
     const call = pending.get(message.agentId);
     if (!call) return;
@@ -64,7 +74,7 @@ export async function openPublicationDemo(root: string, store: Store, delay = 60
     if (message.code) call.reject(failure(message.code));
     else call.resolve(message.value);
   });
-  await ready.promise;
+  if (worker) await ready.promise;
 
   // At most one operation per agent, including during a disconnect. The
   // supervisor also rejects a new turn until this critical section ends.
@@ -82,7 +92,15 @@ export async function openPublicationDemo(root: string, store: Store, delay = 60
     }
     const call = Promise.withResolvers<object>();
     pending.set(agentId, { ...call, identity });
-    worker.postMessage(task);
+    if (worker) worker.postMessage(task);
+    else queueMicrotask(() => {
+      // In-process test only; no listener or general runner on this path.
+      try {
+        if (!coding || task.kind === 'turn') throw new Error();
+        call.resolve(bounded(perform(coding.registry, project.id, 'project-write', task)));
+      } catch (error) { call.reject(failure(failureCode(error))); }
+      finally { pending.delete(agentId); }
+    });
     return call.promise;
   }
 
@@ -90,6 +108,7 @@ export async function openPublicationDemo(root: string, store: Store, delay = 60
     const agent = store.agent(job.id);
     if (!accepts(agent)) return { state: 'failed' };
     issued.delete(job.id);
+    if (coding) return coding.run(job, agent.runId);
     job.running();
     // The worker may be waiting behind another agent's synchronous Git calls.
     const cancelled = new Int32Array(new SharedArrayBuffer(4));
@@ -111,19 +130,20 @@ export async function openPublicationDemo(root: string, store: Store, delay = 60
   function current(agentId: string, runId?: string) {
     const agent = store.agent(agentId);
     if (!accepts(agent)) throw new ApiError(404, 'not_found', 'No publication fixture for this agent.');
-    if (agent.state !== 'succeeded' || (runId !== undefined && agent.runId !== runId)) throw failure('stale_publication');
-    return { agentId, runId: agent.runId };
+    const failed = !!coding && agent.state === 'failed' && runId === undefined;
+    if ((!failed && agent.state !== 'succeeded') || (runId !== undefined && agent.runId !== runId)) throw failure('stale_publication');
+    return { agentId, runId: agent.runId, failed };
   }
 
   return {
-    accepts, run,
+    accepts, run, project, capability: coding ? 'coding_fixture' : 'publication_fixture',
     busy: (agentId: string) => pending.has(agentId),
     async close() {
       // A disconnected confirmation can outlive its socket. Drain already
       // dispatched work before releasing the exclusive SQLite owner lock.
       stopped = true;
       await Promise.allSettled(Array.from(pending.values(), call => call.promise));
-      await worker.terminate();
+      await worker?.terminate();
     },
     status: (id: string) => send({ kind: 'status', ...current(id) }),
     async preview(id: string, { runId, action, message }: Proposal & { runId: string }) {

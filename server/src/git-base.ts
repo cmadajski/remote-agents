@@ -149,6 +149,7 @@ function initialize(repo: string, branch: string, format: 'sha1' | 'sha256') {
 
 // Fixed seed, no desktop checkout, caller-selected files, refs or identity.
 // Only used by the separate local publication fixture when first provisioned.
+export const greetingCommit = '0104a4a41dbc9502f9fc1ce7b3a96984e28a2f5400cc0eb126363f083e73df2e';
 export function greetingBundle(repo: string) {
   const branch = 'main';
   initialize(repo, branch, 'sha256');

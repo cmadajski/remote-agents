@@ -85,7 +85,7 @@ async function start(call: Call, lease: Lease, root: string, mode: 'ro' | 'rw' |
   } catch (error) { await close(); throw error; }
 }
 
-export async function runTools(lease: Lease, profile: Profile, job: Job, invoke: Podman, pi: CodingPi) {
+export async function runTools(lease: Lease, profile: Profile, job: Job, invoke: Podman, pi: CodingPi, runId?: string) {
   const root = mkdtempSync('/tmp/relay-2d-');
   const marker = join(lease.lock, 'container.json');
   const stop = new AbortController();
@@ -158,6 +158,6 @@ export async function runTools(lease: Lease, profile: Profile, job: Job, invoke:
   rmSync(root, { recursive: true }); // only our temporary, private Podman configuration
   if (protectionFailed) throw new Error('Tool checkpoint incomplete. Offline inspection required.');
   if (job.signal.aborted) outcome = { state: 'cancelled' };
-  lease.finish(outcome.state, requireHistory || outcome.state === 'succeeded', testStatus);
+  lease.finish(outcome.state, requireHistory || outcome.state === 'succeeded', testStatus, runId);
   return outcome;
 }

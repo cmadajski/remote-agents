@@ -19,12 +19,11 @@ export function setup(t: TestContext, format = 'sha256') {
   return syntheticProject(temporary(t), format);
 }
 
-export function syntheticProject(root: string, format = 'sha256') {
+export function syntheticProject(root: string, format = 'sha256', id = 'example') {
   const source = join(root, 'desktop');
   const state = join(root, 'service');
   mkdirSync(state, { mode: 0o700 });
   const registry = new ProjectRegistry(state);
-  const id = 'example';
   const branch = 'main';
   const repo = join(state, 'projects', id, 'repo.git');
   const bundle = join(state, 'incoming', id + '.bundle');

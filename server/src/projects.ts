@@ -10,7 +10,7 @@ import { directory, readPrivate, syncDirectory, writeTree } from './project-file
 import { establishBaseline, reconcile, restore, runBatches, withLease } from './recovery.ts';
 import {
   confirmPublication, createDestination, publicationDetails, publicationStatus, publishedTip, reviewPublication,
-  type Confirmation, type Proposal,
+  type Confirmation, type Proposal, type PublicationScope,
 } from './publication.ts';
 import type { Job } from './rpc.ts';
 import { probeImageId, type Podman } from './sandbox.ts';
@@ -161,17 +161,17 @@ export class ProjectRegistry {
     return createDestination(repo, base, bundle);
   }
 
-  publicationDetails(id: string, agentId: string, runId: string) {
-    return publicationDetails(this.workspace(id, agentId), runId);
+  publicationDetails(id: string, agentId: string, scope: PublicationScope, failed = false) {
+    return publicationDetails(this.workspace(id, agentId), scope, failed);
   }
 
-  reviewPublication(id: string, agentId: string, proposal: Proposal, runId?: string) {
-    return reviewPublication(this.workspace(id, agentId), proposal, runId);
+  reviewPublication(id: string, agentId: string, proposal: Proposal, scope?: PublicationScope) {
+    return reviewPublication(this.workspace(id, agentId), proposal, scope);
   }
 
   confirmPublication(id: string, agentId: string, key: string, confirmation: Confirmation,
-      binding?: { runId: string; lookupOnly: boolean }) {
-    return confirmPublication(this.workspace(id, agentId), key, confirmation, binding?.runId, binding?.lookupOnly);
+      binding?: PublicationScope & { lookupOnly: boolean }) {
+    return confirmPublication(this.workspace(id, agentId), key, confirmation, binding, binding?.lookupOnly);
   }
 
   publicationStatus(id: string, agentId: string) { return publicationStatus(this.workspace(id, agentId)); }
@@ -182,11 +182,12 @@ export class ProjectRegistry {
     return restore(this.workspace(id, agentId), checkpointId);
   }
 
-  async runCoding(id: string, job: Job, invoke: Podman, pi: CodingPi) {
+  async runCoding(id: string, job: Job, invoke: Podman, pi: CodingPi, runId?: string) {
+    if (runId !== undefined && !uuid.test(runId)) throw new Error('Invalid run binding.');
     const target = this.workspace(id, job.id);
     const { profile } = target.record;
     if (!profile) throw new Error('No coding profile.');
-    return withLease(target, 1, lease => runTools(lease, profile, job, invoke, pi));
+    return withLease(target, 1, lease => runTools(lease, profile, job, invoke, pi, runId));
   }
 
   async runBatches<T>(id: string, agentId: string, batches: readonly ((files: string) => Promise<T>)[],

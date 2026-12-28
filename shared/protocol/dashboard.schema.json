@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Relay v1 run history and host metrics",
+  "oneOf": [{"$ref": "#/$defs/history"}, {"$ref": "#/$defs/host"}],
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+    "time": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$"},
+    "state": {"enum": ["succeeded", "failed", "cancelled", "interrupted"]},
+    "projectId": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,47}$"},
+    "before": {"type": "string", "pattern": "^[1-9][0-9]{0,18}$", "description": "Exclusive cursor, at most 9223372036854775807."},
+    "historyRun": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "agentId", "projectId", "modelId", "title", "state", "createdAt", "startedAt", "endedAt"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"}, "agentId": {"$ref": "#/$defs/id"},
+        "projectId": {"$ref": "#/$defs/projectId"}, "modelId": {"type": "string", "minLength": 1, "maxLength": 256},
+        "title": {"type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[^\\p{Cc}\\p{Cf}\\p{Cs}\\p{Zl}\\p{Zp}]+$"},
+        "state": {"$ref": "#/$defs/state"}, "createdAt": {"$ref": "#/$defs/time"},
+        "startedAt": {"oneOf": [{"$ref": "#/$defs/time"}, {"type": "null"}]}, "endedAt": {"$ref": "#/$defs/time"}
+      }
+    },
+    "history": {
+      "type": "object", "additionalProperties": false, "required": ["runs", "nextBefore"],
+      "properties": {
+        "runs": {"type": "array", "maxItems": 50, "items": {"$ref": "#/$defs/historyRun"}},
+        "nextBefore": {"oneOf": [{"$ref": "#/$defs/before"}, {"type": "null"}]}
+      }
+    },
+    "space": {
+      "type": "object", "additionalProperties": false, "required": ["totalBytes", "availableBytes"],
+      "properties": {
+        "totalBytes": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "availableBytes": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}
+      }
+    },
+    "host": {
+      "type": "object", "additionalProperties": false,
+      "required": ["sampledAt", "adapter", "piVersion", "active", "queued", "capacity", "cpuPercent", "memory", "disk"],
+      "properties": {
+        "sampledAt": {"$ref": "#/$defs/time"}, "adapter": {"enum": ["mock", "pi"]}, "piVersion": {"enum": [null, "1.9.0"]},
+        "active": {"type": "integer", "minimum": 0}, "queued": {"type": "integer", "minimum": 0},
+        "capacity": {"type": "integer", "minimum": 1}, "cpuPercent": {"type": ["number", "null"], "minimum": 0, "maximum": 100},
+        "memory": {"oneOf": [{"$ref": "#/$defs/space"}, {"type": "null"}]},
+        "disk": {"oneOf": [{"$ref": "#/$defs/space"}, {"type": "null"}]}
+      },
+      "if": {"properties": {"adapter": {"const": "pi"}}},
+      "then": {"properties": {"piVersion": {"const": "1.9.0"}}},
+      "else": {"properties": {"piVersion": {"type": "null"}}}
+    }
+  }
+}

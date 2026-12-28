@@ -5,15 +5,14 @@ import { join } from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
 import { publicationProject } from './config.ts';
 import { uuid } from './domain.ts';
-import { greetingBundle } from './git-base.ts';
+import { greetingBundle, greetingCommit as approved } from './git-base.ts';
 import { directory, readPrivate, readTreeFile, syncDirectory } from './project-files.ts';
 import { ProjectRegistry } from './projects.ts';
 import type { Task } from './publication-demo.ts';
+import { bounded, failureCode, perform } from './publication-actions.ts';
 
 const port = parentPort!;
 const project = publicationProject.id;
-// Only the exact deterministic seed from greetingBundle, even after restart.
-const approved = '0104a4a41dbc9502f9fc1ce7b3a96984e28a2f5400cc0eb126363f083e73df2e';
 const root = directory(workerData.root);
 const state = join(root, 'registry');
 const marker = join(root, 'fixture.json');
@@ -55,47 +54,24 @@ async function execute(task: Task) {
   const { agentId, runId } = task;
   if (!uuid.test(agentId) || !uuid.test(runId)) throw new Error('Invalid binding.');
   verify();
-  const binding = { synthetic: true, runId };
-  switch (task.kind) {
-    case 'turn': {
-      if (Atomics.load(task.cancelled, 0)) return { completed: false };
-      if (task.first && !exists(join(state, 'agents', agentId))) registry.createWorkspace(project, agentId);
-      // One fixed, quiescent batch. The only inputs are the verified previous
-      // fixture bytes. No model, user text, shell, evaluation or host tests.
-      const stop = new AbortController();
-      await registry.runBatches(project, agentId, [async files => {
-        if (Atomics.load(task.cancelled, 0)) return stop.abort();
-        const previous = readTreeFile(files, 'greeting.txt').toString();
-        const match = /^Hello, reader ([1-9][0-9]?)!\n$/.exec(previous);
-        if (previous !== 'Hello!\n' && !match) throw new Error('Unexpected example.');
-        const count = match ? Number(match[1]) + 1 : 1;
-        if (count === 1) unlinkSync(join(files, 'old.txt'));
-        writeFileSync(join(files, 'greeting.txt'), `Hello, reader ${count}!\n`, { mode: 0o600 });
-        writeFileSync(join(files, 'visits.txt'), `Visits: ${count}\n`, { mode: 0o600 });
-        if (Atomics.load(task.cancelled, 0)) stop.abort();
-      }], stop.signal, runId);
-      return { completed: true };
-    }
-    case 'status': return { ...binding, ...registry.publicationDetails(project, agentId, runId) };
-    case 'preview': {
-      const { profile, ...view } = registry.reviewPublication(project, agentId, task.proposal, runId);
-      if (profile !== 'fixture-batch') throw new Error('Wrong fixture profile.');
-      return { ...binding, ...view };
-    }
-    case 'confirm': return { ...binding, ...registry.confirmPublication(project, agentId, task.key,
-      task.confirmation, { runId, lookupOnly: task.lookupOnly }) };
-  }
-}
-
-function failure(error: unknown) {
-  const reason = error instanceof Error ? error.message : '';
-  if (reason === 'Stale publication review.') return 'stale_publication';
-  if (reason === 'No confirmed publication receipt.') return 'unconfirmed';
-  if (reason === 'Invalid or sensitive commit message.' || reason === 'Invalid publication action.') return 'invalid';
-  if (/^(No changes|No outgoing|Too many outgoing|Uncommitted|Sensitive or|Incomplete or excluded|Publication requires)/.test(reason)) {
-    return 'publication_blocked';
-  }
-  return 'inspection_required';
+  if (task.kind !== 'turn') return perform(registry, project, 'fixture-batch', task);
+  if (Atomics.load(task.cancelled, 0)) return { completed: false };
+  if (task.first && !exists(join(state, 'agents', agentId))) registry.createWorkspace(project, agentId);
+  // One fixed, quiescent batch. The only inputs are the verified previous
+  // fixture bytes. No model, user text, shell, evaluation or host tests.
+  const stop = new AbortController();
+  await registry.runBatches(project, agentId, [async files => {
+    if (Atomics.load(task.cancelled, 0)) return stop.abort();
+    const previous = readTreeFile(files, 'greeting.txt').toString();
+    const match = /^Hello, reader ([1-9][0-9]?)!\n$/.exec(previous);
+    if (previous !== 'Hello!\n' && !match) throw new Error('Unexpected example.');
+    const count = match ? Number(match[1]) + 1 : 1;
+    if (count === 1) unlinkSync(join(files, 'old.txt'));
+    writeFileSync(join(files, 'greeting.txt'), `Hello, reader ${count}!\n`, { mode: 0o600 });
+    writeFileSync(join(files, 'visits.txt'), `Visits: ${count}\n`, { mode: 0o600 });
+    if (Atomics.load(task.cancelled, 0)) stop.abort();
+  }], stop.signal, runId);
+  return { completed: true };
 }
 
 let queue = Promise.resolve();
@@ -103,10 +79,8 @@ port.on('message', (task: Task) => {
   queue = queue.then(async () => {
     const agentId = task.agentId;
     try {
-      const value = await execute(task);
-      if (Buffer.byteLength(JSON.stringify(value)) > 512 * 1024) throw new Error('Fixture response too large.');
-      port.postMessage({ agentId, value });
-    } catch (error) { port.postMessage({ agentId, code: failure(error) }); }
+      port.postMessage({ agentId, value: bounded(await execute(task)) });
+    } catch (error) { port.postMessage({ agentId, code: failureCode(error) }); }
   });
 });
 port.postMessage({ ready: true });

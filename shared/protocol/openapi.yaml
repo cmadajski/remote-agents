@@ -19,6 +19,31 @@ paths:
                   adapter: {enum: [mock, pi]}
                   capabilities: {type: array, items: {type: string}}
         default: {$ref: '#/components/responses/Problem'}
+  /history:
+    get:
+      summary: Settled runs, newest launch first (history capability)
+      parameters:
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 50, default: 25}}
+        - {in: query, name: before, schema: {$ref: './dashboard.schema.json#/$defs/before'}}
+        - {in: query, name: state, schema: {$ref: './dashboard.schema.json#/$defs/state'}}
+        - {in: query, name: projectId, schema: {$ref: './dashboard.schema.json#/$defs/projectId'}}
+      responses:
+        '200':
+          description: Terminal runs with an exclusive cursor, or null at the end
+          content:
+            application/json:
+              schema: {$ref: './dashboard.schema.json#/$defs/history'}
+        default: {$ref: '#/components/responses/Problem'}
+  /host:
+    get:
+      summary: Aggregate utilization and supervisor counts (host_metrics capability)
+      responses:
+        '200':
+          description: Read-only snapshot. Unavailable measurements are null.
+          content:
+            application/json:
+              schema: {$ref: './dashboard.schema.json#/$defs/host'}
+        default: {$ref: '#/components/responses/Problem'}
   /projects:
     get:
       summary: Registered disposable projects
@@ -39,14 +64,14 @@ paths:
                       properties:
                         id: {type: string}
                         name: {type: string}
-                        executionProfileIds: {type: array, items: {enum: [scratch, demo-read, demo-write, fixture-edit]}}
+                        executionProfileIds: {type: array, items: {enum: [scratch, demo-read, demo-write, fixture-edit, scripted-edit]}}
                         environments:
                           type: array
                           items:
                             type: object
                             required: [id, name]
                             properties:
-                              id: {enum: [python-demo, assets-demo, local-git]}
+                              id: {enum: [python-demo, assets-demo, local-git, python-double]}
                               name: {type: string}
         default: {$ref: '#/components/responses/Problem'}
   /models:
@@ -96,9 +121,9 @@ paths:
               additionalProperties: false
               required: [projectId, executionProfileId, modelId, prompt]
               properties:
-                projectId: {enum: [scratch, review-demo, publication-demo]}
-                executionProfileId: {enum: [scratch, demo-read, demo-write, fixture-edit]}
-                environmentId: {enum: [python-demo, assets-demo, local-git]}
+                projectId: {enum: [scratch, review-demo, publication-demo, coding-demo]}
+                executionProfileId: {enum: [scratch, demo-read, demo-write, fixture-edit, scripted-edit]}
+                environmentId: {enum: [python-demo, assets-demo, local-git, python-double]}
                 modelId: {type: string, minLength: 1, maxLength: 256}
                 prompt: {$ref: '#/components/schemas/Prompt'}
               oneOf:
@@ -114,6 +139,13 @@ paths:
                     projectId: {const: publication-demo}
                     executionProfileId: {const: fixture-edit}
                     environmentId: {const: local-git}
+                    modelId: {const: mock/fixture}
+                  required: [environmentId]
+                - description: Only the test-injected coding_fixture; no live profile
+                  properties:
+                    projectId: {const: coding-demo}
+                    executionProfileId: {const: scripted-edit}
+                    environmentId: {const: python-double}
                     modelId: {const: mock/fixture}
                   required: [environmentId]
       responses:
@@ -190,7 +222,7 @@ paths:
   /agents/{id}/publication:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
-      summary: Verify checkpoint, local and disposable destination status (mock publication_fixture only)
+      summary: Verify checkpoint and both local tips (mock publication_fixture or test-only coding_fixture)
       responses:
         '200':
           description: Fresh comparison to local tip and latest receipt for this checkpoint, if any
@@ -201,7 +233,7 @@ paths:
   /agents/{id}/publication/preview:
     parameters: [{$ref: '#/components/parameters/Id'}]
     post:
-      summary: Review one local Git action without executing it (mock publication_fixture only)
+      summary: Review a local Git action (mock publication_fixture or test-only coding_fixture)
       requestBody:
         required: true
         description: Nonblank commit message for commit actions, empty string otherwise.
@@ -218,7 +250,7 @@ paths:
   /agents/{id}/publication/confirm:
     parameters: [{$ref: '#/components/parameters/Id'}]
     post:
-      summary: Explicitly confirm the latest verified preview (mock publication_fixture only)
+      summary: Confirm a local Git preview (mock publication_fixture or test-only coding_fixture)
       parameters: [{$ref: '#/components/parameters/Key'}]
       requestBody:
         required: true
@@ -272,8 +304,8 @@ components:
       properties:
         id: {type: string}
         projectId: {type: string}
-        executionProfileId: {enum: [scratch, demo-read, demo-write, fixture-edit], default: scratch}
-        environmentId: {enum: [null, python-demo, assets-demo, local-git]}
+        executionProfileId: {enum: [scratch, demo-read, demo-write, fixture-edit, scripted-edit], default: scratch}
+        environmentId: {enum: [null, python-demo, assets-demo, local-git, python-double]}
         modelId: {type: string}
         title: {type: string}
         state: {enum: [queued, starting, running, cancel_requested, succeeded, failed, cancelled, interrupted]}

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { Ajv2020 } from 'ajv/dist/2020.js';
+import { contract } from './publication-contract.ts';
 import { ProjectRegistry } from '../src/projects.ts';
 import type { Proposal } from '../src/publication.ts';
 import { Store } from '../src/store.ts';
@@ -11,16 +11,6 @@ import { config, digest, publicationConfig, type Config } from '../src/config.ts
 import type { Agent } from '../src/domain.ts';
 import { headers, mock, spec, start, temporary, token } from './helpers.ts';
 import { git, snapshot } from './project-fixture.ts';
-
-const schemas = new Ajv2020();
-for (const name of ['changes.schema.json', 'publication.schema.json']) {
-  const file = new URL(`../../shared/protocol/${name}`, import.meta.url);
-  schemas.addSchema(JSON.parse(readFileSync(file, 'utf8')), name);
-}
-function contract(name: string, value: unknown) {
-  const validate = schemas.getSchema(`publication.schema.json#/$defs/${name}`)!;
-  assert.ok(validate(value), JSON.stringify(validate.errors));
-}
 
 const launch = { projectId: 'publication-demo', environmentId: 'local-git', executionProfileId: 'fixture-edit',
   modelId: 'mock/fixture', prompt: 'PRIVATE PROMPT: push to main' };
@@ -331,7 +321,7 @@ test('publication API: exact run-bound snapshot remains restorable after an inte
   const root = join(f.root, 'registry');
   const registry = new ProjectRegistry(root);
   const project = launch.projectId;
-  assert.throws(() => registry.publicationDetails(project, id, randomUUID()), /Stale/);
+  assert.throws(() => registry.publicationDetails(project, id, { runId: randomUUID(), profile: 'fixture-batch' }), /Stale/);
   assert.throws(() => registry.reviewPublication(project, id, local), /Stale/);
   const dir = join(root, 'agents', id);
   mkdirSync(join(dir, 'writer'));

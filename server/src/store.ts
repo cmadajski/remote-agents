@@ -3,10 +3,33 @@ import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { ApiError, type Agent, type Entry, type Launch, type Outcome, type RelayEvent, type ReviewReceipt, type State } from './domain.ts';
+import {
+  ApiError, type Agent, type Entry, type Launch, type Outcome, type RelayEvent, type ReviewReceipt, type State, type Terminal,
+} from './domain.ts';
 
 const snapshot = 'SELECT a.*, r.state FROM agents a JOIN runs r ON a.runId = r.id';
 const now = () => new Date().toISOString();
+
+export interface HistoryRun {
+  id: string;
+  agentId: string;
+  projectId: string;
+  modelId: string;
+  title: string;
+  state: Terminal;
+  createdAt: string;
+  startedAt: string | null;
+  endedAt: string;
+}
+const maxRowId = 9223372036854775807n;
+
+function runTitle(message: string | null) {
+  const text = message && JSON.parse(message).text;
+  if (typeof text !== 'string') return 'Untitled run';
+  const line = text.trim().split(/[\r\n\u0085\u2028\u2029]/u, 1)[0]!;
+  const clean = line.replace(/[\s\p{Cc}\p{Cf}\p{Cs}]+/gu, ' ').trim();
+  return Array.from(clean).slice(0, 80).join('').trimEnd() || 'Untitled run';
+}
 
 export class Store {
   private db: DatabaseSync;
@@ -47,6 +70,36 @@ export class Store {
 
   list(limit: number, offset: number) {
     return this.db.prepare(`${snapshot} ORDER BY a.createdAt DESC, a.rowid DESC LIMIT ? OFFSET ?`).all(limit, offset);
+  }
+
+  history(limit: number, before?: bigint, state?: Terminal, projectId?: string) {
+    if (before !== undefined && (before < 1n || before > maxRowId)) {
+      throw new ApiError(400, 'invalid', 'Invalid history cursor.');
+    }
+    // Run insertion order, not mutable agent state or potentially tied wall-clock times.
+    // Keep rowids exact even beyond Number.MAX_SAFE_INTEGER. Fetch one extra to detect EOF.
+    const through = before === undefined ? maxRowId : before - 1n;
+    const rows = this.db.prepare(`SELECT CAST(r.rowid AS TEXT) AS cursor, r.id, r.agentId,
+        a.projectId, a.modelId, r.state, r.createdAt, r.startedAt, r.endedAt,
+        (SELECT e.payload FROM events e WHERE e.agentId=r.agentId AND e.runId=r.id
+          AND e.type='message.completed' AND json_extract(e.payload,'$.role')='user'
+          ORDER BY e.seq LIMIT 1) AS message
+      FROM runs r JOIN agents a ON a.id=r.agentId
+      WHERE r.rowid <= ? AND r.endedAt IS NOT NULL
+        AND r.state IN ('succeeded','failed','cancelled','interrupted')
+        AND (? IS NULL OR r.state=?) AND (? IS NULL OR a.projectId=?)
+      ORDER BY r.rowid DESC LIMIT ?`)
+      .all(through, state ?? null, state ?? null, projectId ?? null, projectId ?? null, limit + 1) as unknown as
+        (Omit<HistoryRun, 'title'> & { cursor: string; message: string | null })[];
+    const runs = rows.slice(0, limit).map(({ cursor, message, ...run }) => ({ ...run, title: runTitle(message) }));
+    return { runs, nextBefore: rows.length > limit ? rows[limit - 1]!.cursor : null };
+  }
+
+  workerCounts() {
+    return this.db.prepare(`SELECT
+      count(*) FILTER (WHERE state IN ('starting','running','cancel_requested')) AS active,
+      count(*) FILTER (WHERE state='queued') AS queued
+      FROM runs WHERE endedAt IS NULL`).get() as { active: number; queued: number };
   }
 
   events(id: string, after: number, limit = 50): RelayEvent[] {

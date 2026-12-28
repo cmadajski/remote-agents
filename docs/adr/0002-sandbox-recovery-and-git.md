@@ -1,6 +1,6 @@
 # 0002 — Disposable containers, recoverable workspaces and reviewed GitHub pushes
 
-**2026-12-27 · Phase 2 design, synthetic proofs through 2G only.** This records the operator's workflow and the proposed technical defaults. It does not grant access to a repository, a credential or GitHub. Keep the [Phase 1 scratch boundary](../security.md) until each replacement is tested.
+**2026-12-27 · Phase 2 design, synthetic proofs only.** This records the operator's workflow and the proposed technical defaults. It does not grant access to a repository, a credential or GitHub. Keep the [Phase 1 scratch boundary](../security.md) until each replacement is tested.
 
 ## The workflow to build
 
@@ -72,6 +72,8 @@ Per-project policy choices:
 **2F boundary:** the [trusted host proof](../publication.md) exercises the four actions below independently, on fresh verified checkpoints with a fixed local bare destination. It shares the bounded diff renderer, not the 2E approvals. A real Git ref may advance in a disposable registry, not in the normal daemon, desktop checkout or GitHub. No automatic publication.
 
 **2G boundary:** the [isolated publication demo](../publication-demo.md) connects Android to 2F through an authenticated, mock-only API. The host generates a fixed synthetic seed, edits it in trusted batches and verifies the final checkpoint for the exact successful run. No model, container or test runner. The client previews a single action, then confirms it separately. Reserve keys before dispatch, with lookup-only retries and fresh status after uncertainty. A rejected push needs separate confirmation to deliver the existing commit. This is not approval for real projects, external transport, service changes or a phone test.
+
+**2H boundary:** the [scripted coding integration](../coding-publication.md) injects a different test-only project, with a v3 scoped workspace. A failed final checkpoint can be inspected only. Missing tests on a successful turn prohibit even pushing a previously reviewed local commit. Require a passing result, successful run, exact run ID, profile, content and new action-specific review. Simulated test results do not establish sandbox or service readiness.
 
 Show project, base, agent branch, destination, changed files and counts, paginated diffs, test status and checkpoint state. Clearly flag deletions, binary files, truncation and exclusions. Offer an editable commit message; a suggestion is optional. Do not send private diffs to an external model for a suggestion without permission.
 

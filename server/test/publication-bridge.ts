@@ -1,5 +1,5 @@
 // JVM integration test only. Carry actual OkHttp requests to Fastify.inject
-// over stdin/stdout. No listener, networking, persistent state or user config.
+// over stdin/stdout. Optional Pi mode uses a scripted loopback provider only.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +7,7 @@ import { createInterface } from 'node:readline';
 import { createServer } from '../src/api.ts';
 import { digest } from '../src/config.ts';
 import { uuid } from '../src/domain.ts';
+import { codingPublication } from './coding-publication.ts';
 
 process.umask(0o077);
 const root = mkdtempSync(join(tmpdir(), 'relay-publication-jvm-'));
@@ -15,8 +16,10 @@ try {
   for await (const line of createInterface({ input: process.stdin })) {
     if (!app) {
       if (!uuid.test(line)) throw new Error('Test handshake required.');
+      const pi = process.env.RELAY_CODING_E2E_PI;
+      const scripted = pi === undefined ? undefined : codingPublication(root, pi);
       app = await createServer({ root, verifier: digest(line), models: ['mock/fixture'], concurrency: 1,
-        backend: { adapter: 'mock', publicationFixture: true } }, 1);
+        backend: scripted ? { adapter: 'mock' } : { adapter: 'mock', publicationFixture: true } }, 1, scripted?.coding);
       continue;
     }
     const { method, path, auth, key, payload } = JSON.parse(line);

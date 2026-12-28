@@ -2,8 +2,10 @@ import { timingSafeEqual } from 'node:crypto';
 import Fastify, { type FastifyRequest } from 'fastify';
 import websocket from '@fastify/websocket';
 import rateLimit from '@fastify/rate-limit';
-import { type Config, digest, project, publicationProject, reviewProject } from './config.ts';
+import { type Config, digest, project, reviewProject } from './config.ts';
+import type { ScriptedCoding } from './publication-demo.ts';
 import type { Confirmation, Proposal } from './publication.ts';
+import { dashboard } from './dashboard.ts';
 import { ApiError, reviewDecisions, uuid, type Launch, type ReviewRequest } from './domain.ts';
 import { changes, decide, demoEnabled } from './review-demo.ts';
 import { rpcWorker } from './rpc.ts';
@@ -28,18 +30,20 @@ function key(req: FastifyRequest) {
   return value.toLowerCase();
 }
 
-export async function createServer(config: Config, mockDelay?: number) {
+export async function createServer(config: Config, mockDelay?: number, coding?: ScriptedCoding) {
   const app = Fastify({
     bodyLimit: 64 * 1024, requestTimeout: 15_000, connectionTimeout: 30_000,
     ajv: { customOptions: { coerceTypes: false, removeAdditional: false } },
   });
-  const publishing = config.backend.adapter === 'mock' && config.backend.publicationFixture === true;
-  if (publishing && (demoEnabled(config) || config.models.length !== 1 || config.models[0] !== 'mock/fixture')) {
+  const batch = config.backend.adapter === 'mock' && config.backend.publicationFixture === true;
+  const publishing = batch || !!coding;
+  if (publishing && (config.backend.adapter !== 'mock' || (batch && coding) || demoEnabled(config) ||
+      config.models.length !== 1 || config.models[0] !== 'mock/fixture')) {
     throw new Error('Incompatible publication fixture configuration.');
   }
   const store = new Store(config.root);
   const publication = publishing ? await import('./publication-demo.ts')
-    .then(module => module.openPublicationDemo(config.root, store, mockDelay))
+    .then(module => module.openPublicationDemo(config.root, store, mockDelay, coding))
     .catch(error => { store.close(); throw error; }) : undefined;
   const fixture = config.backend.adapter === 'pi' ? await config.backend.fixture?.(config.root)
     .catch(error => { store.close(); throw error; }) : undefined;
@@ -77,13 +81,14 @@ export async function createServer(config: Config, mockDelay?: number) {
     return reply.code(500).send({ code: 'internal', message: 'Host error.' });
   });
 
+  dashboard(app, store, config);
   app.get(base + '/health', async () => ({
     version: 1, adapter: config.backend.adapter,
-    capabilities: ['scratch', 'replay', 'follow_up', 'cancel', ...(demo ? ['review_fixture'] : []),
-      ...(publication ? ['publication_fixture'] : [])],
+    capabilities: ['scratch', 'replay', 'follow_up', 'cancel', 'history', 'host_metrics', ...(demo ? ['review_fixture'] : []),
+      ...(publication ? [publication.capability] : [])],
   }));
   app.get(base + '/projects', async () => ({
-    projects: demo ? [project, reviewProject] : publication ? [project, publicationProject] : [project],
+    projects: demo ? [project, reviewProject] : publication ? [project, publication.project] : [project],
   }));
   app.get(base + '/models', async () => ({
     models: config.models.map(id => ({ id, name: config.backend.adapter === 'mock' ? 'Mock • test only'

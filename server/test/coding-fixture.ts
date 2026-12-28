@@ -13,8 +13,8 @@ export const write = { name: 'project_write', args: { path: 'src/answer.py', con
 export const reopen = { name: 'project_read', args: { path: 'src/answer.py' } };
 export const suite = { name: 'project_test', args: {} };
 
-export function codingFixture(root: string, profile: Profile = 'project-write') {
-  const f = syntheticProject(root);
+export function codingProjectFixture(root: string, projectId = 'example') {
+  const f = syntheticProject(root, 'sha256', projectId);
   mkdirSync(join(f.source, 'tests'));
   // A fixed disposable unittest for the opt-in container, never run by host tests.
   writeFileSync(join(f.source, 'tests/test_answer.py'), `import unittest, runpy
@@ -26,6 +26,11 @@ class Answer(unittest.TestCase):
   f.src('commit', '-qm', 'synthetic suite');
   f.send();
   f.registry.register({ ...f.approval, commit: f.src('rev-parse', 'HEAD').toString().trim() });
+  return f;
+}
+
+export function codingFixture(root: string, profile: Profile = 'project-write') {
+  const f = codingProjectFixture(root);
   const agent = randomUUID();
   f.registry.createWorkspace(f.id, agent, profile);
   const dir = join(f.state, 'agents', agent);
@@ -37,7 +42,7 @@ class Answer(unittest.TestCase):
 
 // Offline double: only these *literal* fixture operations are simulated. Never
 // run Python, interpret source or resolve a model-supplied path on the host.
-export function fakePodman(files: string, profile: Profile = 'project-write') {
+export function fakePodman(files: string, profile: Profile = 'project-write', testResult: 'passed' | 'failed' = 'passed') {
   const writable = profile === 'project-write';
   let mode: string;
   const creates: string[][] = [];
@@ -112,7 +117,7 @@ export function fakePodman(files: string, profile: Profile = 'project-write') {
           if (req.name === 'project_read') { assert.deepEqual(req, reopen); return reply(answer); }
           assert.deepEqual(req, suite);
           assert.equal(answer, write.args.content);
-          return reply('passed'); // simulated, not a real test result
+          return JSON.stringify({ ok: testResult === 'passed', text: testResult }); // never run Python
         }
         case 'ps':
           assert.deepEqual(args, ['ps', '--all', '--no-trunc', `--filter=label=dev.relay.coding=${nonce}`, '--format={{.ID}}']);

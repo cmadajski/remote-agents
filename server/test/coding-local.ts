@@ -1,14 +1,12 @@
 // Real Pi, isolated HOME and a scripted loopback model only. Podman is a
 // double unless the operator explicitly supplies --podman and the pinned ID.
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { codingPi } from '../src/coding-pi.ts';
-import { toolNames } from '../src/coding.ts';
+import { codingScript } from './coding-script.ts';
 import { checkPiVersion } from '../src/config.ts';
 import type { Activity } from '../src/domain.ts';
-import { scriptedProvider } from '../src/pi-fixture.ts';
 import { ProjectRegistry } from '../src/projects.ts';
 import { codingFixture, fakePodman, read, reopen, suite, write } from './coding-fixture.ts';
 import { localPodman } from './local-podman.ts';
@@ -36,43 +34,11 @@ try {
     const fake = fakePodman(fixture.files, profile);
     const invoke = real ?? fake.invoke;
     const turns = profile === 'read-only' ? [[read]] : [[read, write, suite], [reopen]];
-    const expected = new Map([[read, '21'], [write, 'written'], [suite, 'passed'], [reopen, 'answer = 2 * 21']]);
     for (const [index, tools] of turns.entries()) {
       const events: Activity[] = [];
       const job = { ...fixture.job, prompt: index ? 'follow up' : `first ${profile}`, signal: stop.signal,
         emit: (event: Activity) => events.push(event) };
-      const calls = [...tools];
-      let previous: typeof tools[number] | undefined;
-      let done = false;
-      const provider = await scriptedProvider(home, async (request, res) => {
-        const { model, messages } = request;
-        assert.equal(model, 'stations');
-        assert.deepEqual(request.tools.map(t => t.function.name).sort(), toolNames(profile).sort());
-        const prompts = messages.filter(m => m.role === 'user');
-        assert.equal(prompts.length, index + 1);
-        assert.ok(JSON.stringify(prompts[0]!.content).includes(`first ${profile}`));
-        assert.ok(JSON.stringify(prompts.at(-1)!.content).includes(job.prompt));
-        assert.equal(messages.at(-1)?.role, previous ? 'tool' : 'user');
-        if (previous) assert.ok(JSON.stringify(messages.at(-1)!.content).includes(expected.get(previous)!));
-        const next = calls.shift();
-        previous = next;
-        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-        function send(delta: object, finish_reason: string | null = null) {
-          res.write(`data: ${JSON.stringify({ id: 'local', object: 'chat.completion.chunk', model, created: 1,
-            choices: [{ index: 0, delta, finish_reason }] })}\n\n`);
-        }
-        send({ role: 'assistant' });
-        if (next) {
-          send({ tool_calls: [{ index: 0, id: `call_${randomUUID()}`, type: 'function',
-            function: { name: next.name, arguments: JSON.stringify(next.args) } }] });
-          send({}, 'tool_calls');
-        } else {
-          send({ content: 'Synthetic turn complete.' });
-          send({}, 'stop');
-          done = true;
-        }
-        res.end('data: [DONE]\n\n');
-      });
+      const provider = await codingScript(home, profile, tools, index + 1, `first ${profile}`, job.prompt);
       const registry = new ProjectRegistry(fixture.state);
       try {
         safe = false;
@@ -81,7 +47,8 @@ try {
         safe = !existsSync(join(fixture.dir, 'writer'));
         fake.verify();
         assert.equal(outcome.state, 'succeeded', outcome.message);
-        assert.ok(done && !calls.length && safe);
+        provider.verify();
+        assert.ok(safe);
         assert.deepEqual(events.filter(e => e.type === 'tool.finished').map(e => [e.payload.name, e.payload.status]),
           tools.map(t => [t.name, 'success']));
         assert.ok(!JSON.stringify(events).includes('answer.py') && !JSON.stringify(events).includes('answer ='));
