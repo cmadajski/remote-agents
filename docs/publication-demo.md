@@ -16,6 +16,22 @@ The [JVM check](../android/app/src/test/java/dev/relay/app/PublicationIntegratio
 
 The [API tests](../server/test/publication-api.test.ts) also cover auth, cancellation, isolation, concurrent requests, exact JSON shapes, restart, key reservation without a receipt, changed files, interrupted writers, offline restore and a real `receive-pack` rejection followed by reviewed delivery of the **same** commit. [2F tests and failure rules](publication.md) still apply, including transport uncertainty and process loss after the local ref advanced. No external Git transport in either suite.
 
+## Phase 2P — publication through the detail stream
+
+Run the [two publication stream tests](../android/app/src/test/java/dev/relay/app/PublicationStreamIntegrationTest.kt) from the repository root with the same prerequisites as 2G:
+
+```bash
+(cd android && RELAY_PUBLICATION_E2E_NODE="$(command -v node)" \
+  ./gradlew --offline :app:testDebugUnitTest --tests dev.relay.app.PublicationStreamIntegrationTest --rerun)
+```
+
+Check `android/app/build/test-results/testDebugUnitTest/TEST-dev.relay.app.PublicationStreamIntegrationTest.xml` for **two executed, zero skipped**. Each test runs `RelayState` from catalog and launch through settled detail and local Git review. Only the [injected WebSocket transport](../server/test/fixture-streams.ts) and [HTTP pipe](../android/app/src/test/java/dev/relay/app/FixtureBridge.kt) are shared with 2O. Each host is a fresh `publication_fixture` mock with its own credential, registry and local bare destination. No Pi or station decisions.
+
+- Background and reopen a commit preview. An old tap cannot confirm even an identical new preview. Lose the successful commit reply; a status GET recovers the receipt and local tip. While a **Push existing** preview is open, simulate a second client by sending a follow-up directly through the test harness. Its streamed settlement must leave the old review stale, even after reconnect. Explicitly refresh, inspect the first outgoing commit and the new changes, then confirm **Commit & push**. Drop that reply while backgrounded. Foreground return checks status, matching the receipt revision and destination, and verifies equal local and destination tips. Only the two intended confirmations were sent, with distinct keys.
+- Hold a successful commit response until another turn settles. The old receipt must not restore the previous review. A fresh status and preview show the retained commit in outgoing history, without another confirmation or a push.
+
+These tests use real Git on disposable data and real Fastify-injected frames, not a network connection or Compose device interaction. The bridge removes its own temporary root after shutdown. No service, schema, installation or rollback changes.
+
 ## Optional operator walkthrough
 
 For a local walkthrough only, use a fresh disposable private directory and an unused loopback port 8080. Do not substitute a live state directory, token, project, service, remote or phone. Do not expose the listener. In a private terminal, with tracing off:

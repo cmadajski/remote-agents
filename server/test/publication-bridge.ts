@@ -9,13 +9,13 @@ import { digest } from '../src/config.ts';
 import { uuid } from '../src/domain.ts';
 import { codingPublication } from './coding-publication.ts';
 import { inputScript } from './input-script.ts';
-import { inputStreams } from './input-streams.ts';
+import { fixtureStreams } from './fixture-streams.ts';
 
 process.umask(0o077);
 const root = mkdtempSync(join(tmpdir(), 'relay-publication-jvm-'));
 let app: Awaited<ReturnType<typeof createServer>> | undefined;
 let input: Awaited<ReturnType<typeof inputScript>> | undefined;
-let streams: ReturnType<typeof inputStreams> | undefined;
+let streams: ReturnType<typeof fixtureStreams> | undefined;
 let sequence = 0;
 try {
   for await (const line of createInterface({ input: process.stdin })) {
@@ -28,7 +28,9 @@ try {
       const script = pi === undefined ? input?.script : codingPublication(root, pi).coding;
       app = await createServer({ root, verifier: digest(line), models: ['mock/fixture'], concurrency: 1,
         backend: script ? { adapter: 'mock' } : { adapter: 'mock', publicationFixture: true } }, 1, script);
-      if (input) streams = inputStreams(app);
+      // One test host per process. Only the station or the standalone local Git
+      // mock uses injected streams; the scripted coding test stays REST-only.
+      if (input || !script) streams = fixtureStreams(app);
       continue;
     }
     const { id, method, path, auth, key, runId, payload, stream } = JSON.parse(line);

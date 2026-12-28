@@ -2,6 +2,8 @@
 
 Private, single-user Android client and Fedora supervisor for Pi agents. **Scratch milestone, not for real repositories.** Agents live on the host; closing the phone doesn't cancel them. The daemon defaults to a deterministic mock and only listens on `127.0.0.1:8080`.
 
+**Phase 2P:** [Android publication checks](docs/publication-demo.md#phase-2p--publication-through-the-detail-stream) use live event replay and disposable local Git. A new turn invalidates a push preview. Lost confirmation replies trigger status reads, not duplicate commits or pushes. No external destination, Pi or device needed.
+
 **Phases 2K–2O:** a [fixture-only Compose dialog](docs/input-fixture.md#phase-2m--fixture-only-compose-dialog) asks before showing a synthetic station name to scripted Pi. The [offline integration](docs/input-fixture.md#phase-2o--scripted-pi-through-the-detail-stream) connects Android detail state to Fastify-injected WebSockets and real Pi RPC. It checks approval, a lost denial reply without resending, and cancellation. No live approvals, new daemon option or device test.
 
 **Phase 2J:** the [offline recovery drill](docs/offline-copy.md) verifies a stopped synthetic fixture copy by restoring the registry, commits, checkpoints, receipts and SQLite history after losing the original. Not a production backup tool.

@@ -91,6 +91,10 @@ The [offline checks](../docs/input-fixture.md#phase-2m--fixture-only-compose-dia
 
 The [opt-in JVM test](../docs/input-fixture.md#phase-2o--scripted-pi-through-the-detail-stream) connects `RelayState` to injected Fastify WebSocket frames and authenticated REST over test pipes. It checks fresh questions after backgrounding, an approval, a lost denial reply without a second send, and Stop on a third turn. The fixture alone launches and starts follow-ups. No Relay listener, TLS or device test; only the scripted provider listens on ephemeral loopback.
 
+## Phase 2P · Publication through the detail stream
+
+Two [offline JVM checks](../docs/publication-demo.md#phase-2p--publication-through-the-detail-stream) run the app's launch, detail and publication state against the 2G mock. A simulated second client starts a follow-up that revokes an open preview. Status reads reconcile lost receipts; a late receipt cannot replace a newer review. Only `RELAY_PUBLICATION_E2E_NODE` is required. These tests use disposable local Git, not scripted Pi, a phone or an external remote.
+
 ## Planned QR code pairing
 
 **Not implemented yet.** The goal is to pair once without typing a long token, then reconnect silently using Android Keystore.

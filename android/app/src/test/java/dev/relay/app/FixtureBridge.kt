@@ -158,7 +158,14 @@ internal fun fixtureBridge(
                 val result = pipe.exchange(request.method, request)
                 val status = result.getValue("status").jsonPrimitive.int
                 if (loseResponse(request)) {
-                    assertEquals(204, status)
+                    // Drop only a successful recording, never turn a rejection into apparent I/O loss.
+                    val path = request.url.encodedPath
+                    assertEquals("POST", request.method)
+                    when {
+                        fixture == Fixture.Input && "/inputs/" in path -> assertEquals(204, status)
+                        fixture == Fixture.Publication && path.endsWith("/publication/confirm") -> assertEquals(200, status)
+                        else -> error("Unexpected reply loss")
+                    }
                     throw IOException("Simulated lost reply")
                 }
                 response(request, status, result.getValue("body").jsonPrimitive.content)

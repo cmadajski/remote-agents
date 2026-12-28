@@ -15,7 +15,7 @@ import { jsonLines } from '../src/jsonl.ts';
 import { Store } from '../src/store.ts';
 import { headers, mock, spec, start, temporary } from './helpers.ts';
 import { ask, demo, type Host } from './input.ts';
-import { inputStreams } from './input-streams.ts';
+import { fixtureStreams } from './fixture-streams.ts';
 
 const valid = new Ajv2020().compile(JSON.parse(readFileSync(
   new URL('../../shared/protocol/event.schema.json', import.meta.url), 'utf8',
@@ -158,7 +158,7 @@ test('JVM stream bridge authenticates upgrades and isolates a late close from th
   const host = await fixture(t);
   const { agent, event, path, body } = await ask(host);
   const url = `/api/v1/events?agentId=${agent.id}&after=${event.seq - 1}`;
-  const streams = inputStreams(host.app);
+  const streams = fixtureStreams(host.app);
   try {
     assert.equal(await streams.open(1, url, 'Bearer invalid'), 401);
     assert.equal(streams.drain(1), undefined);
@@ -188,7 +188,7 @@ test('JVM stream bridge authenticates upgrades and isolates a late close from th
 test('JVM stream bridge closes both ends on overflow instead of delivering a partial tail', { timeout: 8000 }, async t => {
   const host = await fixture(t);
   const { agent, event } = await ask(host);
-  const streams = inputStreams(host.app, 1);
+  const streams = fixtureStreams(host.app, 1);
   try {
     const url = `/api/v1/events?agentId=${agent.id}&after=`;
     assert.equal(await streams.open(1, url + '0', headers.authorization), 101);

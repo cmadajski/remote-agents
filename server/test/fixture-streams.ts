@@ -1,9 +1,9 @@
-// Only for the offline station pipe. Each OPEN owns both halves of one
+// Offline fixture pipes only. Each OPEN owns both halves of one
 // Fastify-injected duplex. DRAIN consumes WebSocket messages, never REST rows.
 import type { FastifyInstance } from 'fastify';
 import type { WebSocket } from 'ws';
 
-export function inputStreams(app: FastifyInstance, maxFrames = 32) {
+export function fixtureStreams(app: FastifyInstance, maxFrames = 32) {
   const active = new Map<number, { frames: string[]; close: () => void }>();
   let last = 0;
 

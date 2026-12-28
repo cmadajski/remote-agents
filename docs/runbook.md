@@ -30,6 +30,8 @@ For [Phase 2N](input-fixture.md#phase-2n--offline-detail-stream), `(cd android &
 
 For [Phase 2O](input-fixture.md#phase-2o--scripted-pi-through-the-detail-stream), run `InputStreamIntegrationTest` with the same absolute Node and Pi opt-ins as 2L. Verify one executed, zero skipped. It carries Fastify-injected WebSocket frames and REST over pipes. No Relay listener or phone setup; only the temporary scripted model listens on loopback.
 
+For [Phase 2P](publication-demo.md#phase-2p--publication-through-the-detail-stream), run `PublicationStreamIntegrationTest` with only the absolute Node path opt-in from 2G. Verify two executed, zero skipped. The tests drop or delay replies from the disposable local Git mock. No Pi, device, listener or external remote.
+
 ## Local exercise
 
 With the mock running, use a second private Bash terminal with `curl`, `uuidgen` and `jq`. Keep shell tracing off. Read the Relay token interactively; do not put it on a command line or in a URL.
