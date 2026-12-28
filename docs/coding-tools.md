@@ -1,6 +1,6 @@
 # Phase 2D — scoped Pi tools (synthetic only)
 
-**2026-12-27 · Offline proof.** Real Pi 1.9.0 RPC, a scripted loopback model and a **Podman double** exercised the host path. The new container payload has been syntax-checked only. The [2A probe](sandbox-probe.md) ran different code; it does not establish that this integration works in Podman or under a service identity. No coding profile is exposed to the daemon, Android or a live model. `scratch` still offers only `fixture_read`.
+**2026-12-27 · All three scripted turns passed in real rootless Podman under the Fedora developer account.** Pi 1.9.0 RPC used a scripted loopback provider, not live inference. The service identity was not tested. No coding profile is exposed to the daemon, Android or a live model. `scratch` still offers only `fixture_read`.
 
 ## Reproduce without Podman
 
@@ -37,16 +37,24 @@ Paths are ASCII, relative, up to 256 characters and 16 components; no hidden nam
 
 Stop does not undo changes. After confirmed teardown capture a final point on success, failure, cancellation or Pi interruption. An interrupted point blocks reuse. A failed capture, unexpected read-only change, new exclusions or uncertain cleanup blocks subsequent writers. Never traverse a possibly active mount for a snapshot. No automatic retry or reattachment.
 
-## Pending real integration — separate approval required
+## Real integration — developer account only
 
-**Not run.** Only after operator consent, on the previously checked Fedora developer identity, SELinux enforcing, with the exact locally retained 2A image, no pull, no service or network changes:
+The operator approved one run at `0b5e5a4`. Preflight confirmed Podman 6.2.1, local rootless operation, SELinux enforcing, seccomp, systemd cgroup v2 controllers and the [2A image](sandbox-probe.md) already present for Linux/amd64. There were no prior coding containers or fixture roots. Exact command from the repository root (**fresh approval required to repeat**):
 
 ```bash
 image_id=1aa6f25f1b9e3956c73e545a3d8077d93cde4396a8455a7fb29e46842bd3ca13
 (cd server && RELAY_TEST_PI="$(command -v pi)" npm run test:coding -- --podman "$image_id")
 ```
 
-This opts into real rootless Podman and private `:Z` relabeling of **only** new disposable fixture trees. Verify the three `local Podman` turns, in-container test result and absence of retained `dev.relay.coding` containers after completion. If a check fails, stop; do not weaken it or substitute a host tool. Neither the developer user nor a scripted provider validates a hardened service runner. No aggregate quota, service deployment, real project, live inference, Android review, publication or disk-loss protection. Keep the [ADR](adr/0002-sandbox-recovery-and-git.md) and [security](security.md) gates.
+Observed three `local Podman` passes using four sequential containers, networking disabled, with private `:Z` relabeling of only the synthetic working trees:
+
+1. **Read-only turn 1:** only `project_read` offered. Read `21` from `src/number`.
+2. **Project-write turn 1:** read `21`, create and checkpoint `src/answer.py` with `answer = 2 * 21`, remove the editing container, then run the actual Python unittest asserting `42` in a fresh read-only container. `project_test` returned `passed` after removal.
+3. **Project-write turn 2:** a new Pi process and fresh container saw the prior conversation and retained answer file. All turns verified tool events and reconciled to `ready` with no writer marker.
+
+Afterward, the isolated Podman `ps --all --no-trunc --filter=label=dev.relay.coding` check found no matches. `info` reported zero containers and one retained image. No `/tmp/relay-coding-*` or `/tmp/relay-2d-*` directories remained. SELinux was still enforcing. No image pulls, live credentials, service changes or host networking changes.
+
+The 2D cancellation and failure-injection cases used doubles, not the live container path. If a check fails, stop; do not weaken it or substitute a host tool. Neither the developer user nor a scripted provider validates a hardened service runner. No aggregate quota, service deployment, real project, live inference, Android review, publication or disk-loss protection. Keep the [ADR](adr/0002-sandbox-recovery-and-git.md) and [security](security.md) gates.
 
 ## Cleanup and rollback
 
